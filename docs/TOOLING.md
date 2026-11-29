@@ -103,6 +103,29 @@ instead of `workers: undefined`.
 
 Adding anything beyond this list requires an ADR (AGENTS.md §12).
 
+## Devcontainer
+
+`.devcontainer/` provides Node 26 plus two global CLIs, installed by
+`onCreateCommand` and pinned in their setup scripts:
+
+| Tool | Package | Version | Script |
+|---|---|---|---|
+| Paseo daemon | `@getpaseo/cli` | 0.18.1 | `setup-paseo.sh` |
+| Claude Code | `@anthropic-ai/claude-code` | 2.1.332 | `setup-claude.sh` |
+
+`claude` is on `PATH` inside the container after creation. Create it once with
+`devcontainer up --workspace-folder .`, then run `claude` — the first run prompts
+for login, and credentials stay in the container's `~/.claude`.
+
+Upgrading either tool means editing the pinned version and recreating the
+container (`onCreateCommand` runs once per container); for Claude Code a
+`setup-claude.sh` run inside an existing container is enough to upgrade in place.
+
+Both decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for the daemon
+and [0003](adr/0003-devcontainer-claude-code.md) for Claude Code (it records why
+the install needs `--allow-scripts` on npm 12). Host-side daemon registration and
+the port mapping are in `.devcontainer/README.md`.
+
 ## M0 device spikes
 
 The M0-2…M0-8 harnesses live in `spikes/` and are served separately from the app.
