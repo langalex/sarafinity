@@ -19,7 +19,9 @@
  */
 
 import type { WorldRect } from '../shared/index.ts';
-import { attachInput } from '../input/index.ts';
+import { screenToWorld } from '../camera/index.ts';
+import { attachInput, type ToolSink } from '../input/index.ts';
+import { toolForShortcut } from '../tools/index.ts';
 import {
   createRasterSurface,
   createSceneRasterizer,
@@ -62,11 +64,11 @@ export function createDrawingApp(pieces: AppPieces): App {
     onTile: cacheTileInto(cache),
   });
 
-  const input = attachInput(shell.container, createInputHost(state, scheduler), {
-    router: drawing.router,
-    undo: () => drawing.undoOne(state.camera),
-    redo: () => drawing.redoOne(state.camera),
-  });
+  const input = attachInput(
+    shell.container,
+    createInputHost(state, scheduler),
+    createToolSink(drawing, state),
+  );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
   scheduler.setFrameHandler(
     createFrameBody({
@@ -93,6 +95,40 @@ export function createDrawingApp(pieces: AppPieces): App {
       // A dpr change moves the ideal LOD, so every visible tile is stale.
       scheduler.requestFrame();
     }, scheduler),
+  };
+}
+
+/**
+ * Builds the callbacks input needs from the drawing session.
+ *
+ * Split from {@link createDrawingApp} for the AGENTS.md §6 size limit, and
+ * because this is the one place the input layer's *vocabulary* (keys, CSS
+ * pixels) is translated into the session's (tools, world points). Input still
+ * never draws: the cursor is a stored position the frame body renders later.
+ */
+function createToolSink(drawing: DrawingSession, state: AppState): ToolSink {
+  return {
+    router: drawing.router,
+    undo: () => drawing.undoOne(state.camera),
+    redo: () => drawing.redoOne(state.camera),
+    selectTool: (key: string): boolean => {
+      const tool = toolForShortcut(key);
+      if (tool === undefined) {
+        return false;
+      }
+      drawing.setTool(tool);
+      return true;
+    },
+    trackEraser: (xPx: number, yPx: number): void => {
+      // Only the eraser shows a cursor; forwarding for the pen would put a ring
+      // around the pointer while drawing, which is not ink feedback.
+      if (drawing.activeTool() !== 'eraser') {
+        return;
+      }
+      // Project here, outside the frame loop, and hand the session a world point
+      // as data — the input handler still does no drawing.
+      drawing.setEraserCursor(screenToWorld(state.camera, xPx, yPx));
+    },
   };
 }
 

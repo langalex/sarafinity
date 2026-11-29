@@ -13,6 +13,7 @@
 
 import {
   clearOverlay,
+  drawEraserCursor,
   drawOverlayStroke,
   idealLod,
   type FrameScheduler,
@@ -129,22 +130,38 @@ function drainDirty(options: FrameBodyOptions, timestampMs: number): number {
 }
 
 /**
- * Draws the in-progress stroke on the overlay, or clears it.
+ * Draws the in-progress stroke or the eraser cursor on the overlay, or clears it.
  *
- * The overlay is redrawn only when a stroke is in progress; otherwise it is
- * cleared, which is a no-op cost but keeps a cancelled stroke from lingering
- * (plan §4.2 invariant 3: the overlay never forces tile work).
+ * The overlay is redrawn only when a stroke is in progress or an eraser is
+ * active; otherwise it is cleared, which is a no-op cost but keeps a cancelled
+ * stroke from lingering (plan §4.2 invariant 3: the overlay never forces tile
+ * work).
  */
 function drawOverlay(options: FrameBodyOptions): void {
   const { drawing, overlayCtx, state } = options;
   if (drawing === undefined || overlayCtx === undefined) {
     return;
   }
-  if (drawing.isDrawing()) {
-    drawOverlayStroke(overlayCtx, state.camera, drawing.previewPoints(), drawing.activeStyle());
+  clearOverlay(overlayCtx, state.camera);
+  if (drawing.activeTool() === 'eraser') {
+    // Plan §7.3: the erase-radius cursor is shown while the eraser is active.
+    // The pointer sets its position through the session; this draws whatever
+    // position is current, so the cursor lags the pointer by at most one frame
+    // (plan §7.5).
+    const point = drawing.eraserCursor();
+    if (point !== undefined) {
+      drawEraserCursor(
+        overlayCtx,
+        state.camera,
+        { xWorld: point.xWorld, yWorld: point.yWorld, radiusWorld: drawing.eraserRadiusWorld() },
+        drawing.eraserOverInk(point),
+      );
+    }
     return;
   }
-  clearOverlay(overlayCtx, state.camera);
+  if (drawing.isDrawing()) {
+    drawOverlayStroke(overlayCtx, state.camera, drawing.previewPoints(), drawing.activeStyle());
+  }
 }
 
 /**

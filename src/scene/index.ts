@@ -26,6 +26,7 @@ export { UndoStack, type UndoStackOptions } from './undo.ts';
 export { SpatialIndex } from './index/spatial-index.ts';
 export { DEFAULT_STYLE_ID, StyleTable, type BlendMode, type StyleSpec } from './styles.ts';
 export { buildPenStroke, type BuildStrokeOptions, type RawSample } from './pen/stroke.ts';
+export { hitTestCandidates, hitTestStroke, probeQueryRect, type EraseProbe } from './hit-test.ts';
 export { buildOutline, widthAt, type OutlineOptions } from './pen/outline.ts';
 export { catmullRomCentripetal, catmullRomChannels } from './pen/spline.ts';
 export { resampleUniform, type ResampleOptions } from './pen/resample.ts';

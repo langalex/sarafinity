@@ -13,7 +13,7 @@ import { GestureRecognizer } from './gestures.ts';
 import { wheelToCameraCommand } from './wheel.ts';
 import { toPointerSample, toToolSample, toWheelInput } from './samples.ts';
 import { applyGestureUpdate } from './apply.ts';
-import { KeyboardInput, keyToCommand } from './keyboard.ts';
+import { KeyboardInput, keyToCommand, type KeyCommand } from './keyboard.ts';
 import type { ToolInputRouter } from './tool-input.ts';
 
 /** Which pointer event phase is being routed. */
@@ -50,6 +50,27 @@ export interface ToolSink {
   readonly undo?: () => boolean;
   /** Re-applies the most recently undone edit. @returns True when one existed. */
   readonly redo?: () => boolean;
+  /**
+   * Selects a tool from a keyboard shortcut (plan §7.5, M2-9).
+   *
+   * Absent when the app has no tool selection, e.g. the bench. The input layer
+   * never decides *which* tool a key means — `tools/tool-mode.ts` does — so this
+   * stays a plain forwarding callback.
+   *
+   * @param key - `KeyboardEvent.key` for an unmodified key press.
+   * @returns True when the key selected a tool, so the handler claims it.
+   */
+  readonly selectTool?: (key: string) => boolean;
+  /**
+   * Reports the pointer's world position for the eraser cursor, or hides it.
+   *
+   * Only meaningful while the eraser is the active tool; the session ignores it
+   * otherwise, so the handler does not need to know the active tool.
+   *
+   * @param xPx - Pointer x in CSS pixels.
+   * @param yPx - Pointer y in CSS pixels.
+   */
+  readonly trackEraser?: (xPx: number, yPx: number) => void;
 }
 
 export interface InputHandle {
@@ -155,6 +176,12 @@ function createPointerRouter(
     const update = gestures.apply(toPointerSample(event, phase !== 'up'));
     const router = tools?.router;
     const toolConsumed = router !== undefined && routeToTool(router, event, phase);
+    if (phase === 'move' && !toolConsumed) {
+      // The eraser cursor follows the pointer over the canvas. This runs on the
+      // move path only and never rasterizes: the session stores the position and
+      // the next frame draws it (AGENTS.md §10, "no rendering in input handlers").
+      tools?.trackEraser?.(event.offsetX, event.offsetY);
+    }
     if (!toolConsumed) {
       applyGestureUpdate(update, host);
     }
@@ -244,26 +271,78 @@ function createKeyHandler(
 ): (event: KeyboardEvent) => void {
   const keyboard = new KeyboardInput();
   return (event: KeyboardEvent): void => {
-    const command = keyToCommand(event.key, event.shiftKey, event.ctrlKey || event.metaKey);
+    const browserShortcut = event.ctrlKey || event.metaKey;
+    if (trySelectTool(event, host, tools, browserShortcut)) {
+      return;
+    }
+    const command = keyToCommand(event.key, event.shiftKey, browserShortcut);
     if (command.kind === 'none') {
       return;
     }
     // Claim the key so the page does not scroll under the canvas.
     event.preventDefault();
     if (command.kind === 'undo' || command.kind === 'redo') {
-      const changed = command.kind === 'undo' ? tools?.undo?.() : tools?.redo?.();
-      if (changed === true) {
-        host.requestFrame();
-      }
+      applyUndoCommand(command.kind, host, tools);
       return;
     }
-    const next = keyboard.apply(command, host.camera());
-    if (next === null) {
-      // `fitToContent` needs a content rect this layer does not own; it is a
-      // no-op until M2 gives the scene a bounds query.
-      return;
-    }
-    host.setCamera(next);
-    host.requestFrame();
+    applyCameraCommand(keyboard, command, host);
   };
+}
+
+/**
+ * Runs an undo or redo and wakes the loop only when something changed.
+ *
+ * Split from the handler for the AGENTS.md §6 complexity limit; the rule it
+ * states is worth its own name: a no-op undo must not schedule a frame, or
+ * pressing ctrl+z on an empty history starts an idle-stopping loop for nothing.
+ */
+function applyUndoCommand(
+  kind: 'undo' | 'redo',
+  host: InputHost,
+  tools: ToolSink | undefined,
+): void {
+  const changed = kind === 'undo' ? tools?.undo?.() : tools?.redo?.();
+  if (changed === true) {
+    host.requestFrame();
+  }
+}
+
+/**
+ * Folds a pan or zoom command into the camera.
+ *
+ * Split from the handler for the same size reason. A command that maps to no
+ * camera change — `fitToContent`, which needs a content rect this layer does not
+ * own — leaves the camera untouched and schedules nothing.
+ */
+function applyCameraCommand(keyboard: KeyboardInput, command: KeyCommand, host: InputHost): void {
+  const next = keyboard.apply(command, host.camera());
+  if (next === null) {
+    return;
+  }
+  host.setCamera(next);
+  host.requestFrame();
+}
+
+/**
+ * Claims an unmodified key as a tool selection, if the app recognises it.
+ *
+ * Split from the handler because it is a separate rule from camera commands, and
+ * because the handler was at the AGENTS.md §6 complexity limit. Unmodified keys
+ * only: ctrl+p must still open the print dialog and cmd+e must still reach the
+ * browser on desktop.
+ *
+ * @returns True when the key selected a tool and was claimed.
+ */
+function trySelectTool(
+  event: KeyboardEvent,
+  host: InputHost,
+  tools: ToolSink | undefined,
+  browserShortcut: boolean,
+): boolean {
+  if (browserShortcut || tools?.selectTool?.(event.key) !== true) {
+    return false;
+  }
+  event.preventDefault();
+  host.requestFrame();
+  return true;
 }
