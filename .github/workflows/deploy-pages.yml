@@ -1,0 +1,79 @@
+name: Deploy to GitHub Pages
+
+# Publishes the app shell to GitHub Pages on every push to main (plan §11.6:
+# static hosting, no server logic). PRs are not deployed — Pages has no native
+# preview environment, and plan §14.2 keeps deployment surface minimal.
+#
+# One-time setup, in the repository settings (not scriptable here): Settings →
+# Pages → Build and deployment → Source: **GitHub Actions**. This workflow
+# cannot enable Pages itself: `actions/configure-pages` requires a non-GITHUB_TOKEN
+# credential to do that, and this repo holds no such secret.
+#
+# Note that Pages on a **private** repository requires a paid plan (Pro/Team/
+# Enterprise). If the site 404s after a green run, check the plan before
+# debugging this file.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never cancel an in-flight deployment: a cancelled deploy can leave the site
+# serving a partially updated artifact. Queue instead.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check and build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      # Deployment is not gated on ci.yml passing, so the gate lives here too:
+      # a red main must never reach the live site.
+      - run: npm run check
+      - run: npx vp test run
+
+      # Resolves the site's base path (`/sarafinity` for a project site, empty
+      # for a user site) so absolute asset URLs are correct either way.
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      # APP_ONLY_BUILD=1 leaves the throwaway M0 spike harnesses out of the
+      # bundle entirely (see vite.config.ts). They measure iPad behaviour and
+      # must not be published. Remove the variable when the spikes are deleted
+      # at M0 close.
+      - name: Build
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+          APP_ONLY_BUILD: '1'
+        run: npm run build -- --base "$BASE_PATH"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

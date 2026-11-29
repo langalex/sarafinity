@@ -156,47 +156,43 @@ Runner is `ubuntu-latest`, Node 26, `npm ci`. The Playwright report is uploaded
 as an artifact on failure. Golden-image and a11y suites are not present yet —
 they arrive with the renderer in M1/M2.
 
-## Devcontainer (M0-1)
+## Deployment — GitHub Pages
 
-`.devcontainer/` provides a reproducible Node 26 environment with the Paseo CLI
-installed and its daemon published to the host. User-facing detail is in
-[`.devcontainer/README.md`](../.devcontainer/README.md); the rationale is
-[ADR 0002](adr/0002-devcontainer-paseo.md).
+`.github/workflows/deploy-pages.yml` publishes the app shell to GitHub Pages on
+every push to `main`, plus manual `workflow_dispatch`. Plan §11.6: static
+hosting, no server logic.
+
+It runs `npm run check` and `npx vp test run` before building, so a red `main`
+never reaches the live site — the deploy job does not depend on `ci.yml`.
+
+**One-time repository setup** (not scriptable from here): Settings → Pages →
+Build and deployment → Source: **GitHub Actions**. `actions/configure-pages`
+fails when Pages is not already enabled, because enabling it needs a credential
+other than `GITHUB_TOKEN` (`enablement` input) and this repo holds no such
+secret. The job therefore fails loudly on the first run rather than silently
+deploying nothing.
+
+Pages on a **private** repository requires a paid plan. If the site 404s after a
+green run, check the plan before debugging the workflow.
+
+The site's base path is read from `actions/configure-pages` (`/sarafinity` for a
+project site when the repo is named `sarafinity`, empty for a user site) and
+passed to Vite as `--base`, so absolute asset URLs are correct in either case.
+Verified locally by serving the build under `/sarafinity/` in Chromium: no
+failed requests, no console errors.
+
+### App-only builds
+
+`vp build` emits the M0 spike harnesses alongside the app (see
+`build.rollupOptions.input` in `vite.config.ts`). The Pages deploy sets
+`APP_ONLY_BUILD=1`, which leaves them out of the Rollup input entirely — so the
+spike chunks are absent from `dist/assets/` too, not merely their HTML pages
+deleted afterwards. Local production builds are unaffected and still emit them.
 
 ```bash
-devcontainer up --workspace-folder .     # build, install, configure, start
-paseo host add localhost:6768 --label devcontainer   # register from the HOST
+APP_ONLY_BUILD=1 npm run build -- --base /sarafinity   # app shell only
+npm run build                                          # app + spike harnesses
 ```
 
-Measured with the devcontainer CLI 0.91.0 on the
-`mcr.microsoft.com/devcontainers/typescript-node:26` image:
-
-| Property | Value | How it was verified |
-|---|---|---|
-| Node / npm in the image | 26.13.1 / 11.20.0 | `node -v`, `npm -v` in the container |
-| Paseo CLI package | `@getpaseo/cli` 0.18.1 | `paseo --version` |
-| Daemon listen (container) | `0.0.0.0:6767` | `paseo status`, `ss -tlnp` |
-| Published to host | `127.0.0.1:6768` | `docker inspect` → `NetworkSettings.Ports` |
-| Host reachability | `connectedDaemon: reachable` | `paseo --host localhost:6768 status` from the host |
-| Restart behavior | daemon restarts, `serverId` unchanged | `docker restart`, then `status` |
-
-The npm package is **`@getpaseo/cli`**; the unrelated `paseo@0.1.0` on npm is a
-Next.js demo and must not be installed.
-
-Three Paseo behaviors were confirmed by running them, and each invalidates an
-obvious-looking alternative:
-
-- **`PASEO_LISTEN` does not work.** The supervisor re-spawns the daemon worker
-  and the variable never reaches it, so `start` silently binds `127.0.0.1`. Use
-  `paseo daemon config set daemon.listen`, which persists to `~/.paseo/config.json`
-  and needs no running daemon.
-- **`forwardPorts` publishes nothing at the Docker level** — it is
-  editor-mediated. A deterministic host mapping needs `runArgs`/`appPort`.
-- **`paseo start` is idempotent**: it prints `Already running` and exits 0, so it
-  is safe as a `postStartCommand`.
-
-The daemon listens on `0.0.0.0` so the port publish reaches it, and
-`daemon.hostnames` is `true` so the `Host` header Docker's proxy sends is
-accepted. The host side is `6768` rather than `6767` because the host's own
-Paseo daemon already occupies `6767`; if that changes, update `runArgs` and the
-message in `start-paseo.sh` together.
+Remove the variable and the `buildInputs()` branch when `spikes/` is deleted at
+M0 close (plan §13, M0-9).
