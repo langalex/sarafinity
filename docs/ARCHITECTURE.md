@@ -55,6 +55,28 @@ across runs. Measurements outside 20–240 Hz are treated as stalls and return
 This module imports nothing. `src/app/main.ts` samples 30 frames at boot and
 writes the result into the DOM.
 
+## `spikes/` — M0 device harnesses (temporary)
+
+Throwaway code, permitted by AGENTS.md §2.2 and **to be deleted when M0 closes**.
+One page per spike (M0-2…M0-8), each a plain HTML page plus a `main.ts`, sharing
+four modules in `spikes/lib/`:
+
+| Module | Responsibility |
+|---|---|
+| `stats.ts` | percentile / summary maths, so every page reports numbers the same way |
+| `prng.ts` | seeded mulberry32 + URL parameter parsing, so a run is reproducible |
+| `harness.ts` | page shell: header, controls, result table, CSV copy button |
+| `stroke-geometry.ts` | synthetic variable-width stroke outlines (the real pen primitive) |
+| `pdf.ts` | minimal vector PDF writer for M0-8, unit-tested in `src/perf/pdf-probe.test.ts` |
+
+`spikes/` imports **from** `src/perf/` (the refresh-rate detector) but nothing in
+`src/` imports from `spikes/`. The one exception runs the other way: a test in
+`src/perf/` covers the PDF writer, because a malformed PDF would invalidate the
+M0-8 result.
+
+Spikes are excluded from the normal lint and typecheck path but have their own
+`spikes/tsconfig.json`, wired into `npm run check`.
+
 ## Dependency direction
 
 ```
@@ -88,6 +110,8 @@ cross-module imports go through each module's `index.ts`.
   `src/perf/refresh-rate.test.ts` — 21 tests, `node` environment, no DOM.
 - **e2e** (Playwright, Chromium): `tests/e2e/smoke.spec.ts` — the shell renders,
   the refresh readout resolves to a number, and boot logs no console errors.
+  `tests/e2e/spikes.spec.ts` — each spike harness mounts and reports a result,
+  so a broken harness cannot silently waste a device trip.
 
-No golden-image, fuzz, or perf harness exists yet. See `docs/TOOLING.md` for the
-commands and the list of deliberate gaps.
+No golden-image, fuzz, or perf-regression harness exists yet. See
+`docs/TOOLING.md` for the commands and the list of deliberate gaps.
