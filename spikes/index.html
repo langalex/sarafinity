@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Sarafinity · M0 spikes</title>
+    <link rel="stylesheet" href="./lib/spike.css" />
+    <style>
+      .spike-list {
+        list-style: none;
+        padding: 0;
+        margin: 1.5rem 0 0;
+        display: grid;
+        gap: 0.75rem;
+      }
+      .spike-list a {
+        display: block;
+        padding: 1rem 1.25rem;
+        min-height: 48px;
+        background: var(--panel);
+        border-radius: 12px;
+        color: var(--ink);
+        text-decoration: none;
+        border: 1px solid #2e2e38;
+      }
+      .spike-list a:active {
+        background: #2a2a36;
+      }
+      .spike-list strong {
+        display: block;
+        color: var(--accent);
+      }
+      .spike-list span {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .warn {
+        margin-top: 1rem;
+        padding: 0.9rem 1rem;
+        border-radius: 10px;
+        background: #3a2a1a;
+        border: 1px solid #6b4a22;
+        font-size: 0.9rem;
+      }
+      code {
+        background: #2e2e38;
+        padding: 0.1rem 0.35rem;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>Sarafinity · M0 device spikes</h1>
+        <p class="blurb">
+          Run each spike on <strong>R1</strong> (M1/M2 iPad Pro, 120 Hz) and <strong>R2</strong> (M1
+          iPad Air, 60 Hz), then paste the results into <code>docs/spikes.md</code>. Every page has
+          a “Copy results as CSV” button.
+        </p>
+        <div class="warn">
+          OPFS, share-sheet and memory spikes need a <strong>secure context</strong>. Serve over
+          HTTPS: <code>npm run spikes:https</code>, then open the
+          <code>https://&lt;lan-ip&gt;:5174</code> address — not <code>localhost</code>.
+        </div>
+      </header>
+      <ul class="spike-list">
+        <li>
+          <a href="./raster/">
+            <strong>M0-2 · Tile raster</strong>
+            <span
+              >512² tile, N stroke outlines + M text blocks. Target ≤4 ms (R1), ≤6 ms (R2).</span
+            >
+          </a>
+        </li>
+        <li>
+          <a href="./composite/">
+            <strong>M0-3 · Tile composite</strong>
+            <span
+              >20 resident tiles panned per frame; frame p50/p95 plus detected refresh rate.</span
+            >
+          </a>
+        </li>
+        <li>
+          <a href="./opfs/">
+            <strong>M0-4 · OPFS throughput</strong>
+            <span>Worker sync-handle append MB/s and random-read latency. Needs HTTPS.</span>
+          </a>
+        </li>
+        <li>
+          <a href="./import/">
+            <strong>M0-5 · Import / export</strong>
+            <span>Stream a large file into OPFS; test the share sheet. Needs HTTPS.</span>
+          </a>
+        </li>
+        <li>
+          <a href="./pencil/">
+            <strong>M0-6 · Pencil latency</strong>
+            <span>Draw with the Apple Pencil; input-to-ink against 2 frames.</span>
+          </a>
+        </li>
+        <li>
+          <a href="./memory/">
+            <strong>M0-7 · Memory ceiling</strong>
+            <span
+              >Allocates bitmaps until Safari kills the tab. <strong>Expect a crash.</strong></span
+            >
+          </a>
+        </li>
+        <li>
+          <a href="./print/">
+            <strong>M0-8 · Print / PDF</strong>
+            <span>Vector A4 PDF via share sheet → AirPrint. Needs HTTPS.</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </body>
+</html>
