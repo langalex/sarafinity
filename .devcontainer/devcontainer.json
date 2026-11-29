@@ -1,0 +1,17 @@
+{
+  "name": "sarafinity",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:26",
+  "features": {
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "onCreateCommand": "bash .devcontainer/setup-paseo.sh",
+  "postStartCommand": "bash .devcontainer/start-paseo.sh",
+  "runArgs": ["--publish", "127.0.0.1:6768:6767"],
+  "remoteUser": "node",
+  "waitFor": "onCreateCommand",
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "4gb"
+  }
+}
