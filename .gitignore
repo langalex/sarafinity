@@ -1,0 +1,11 @@
+node_modules/
+.cert/
+dist/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+.vp/
+*.tsbuildinfo
+.DS_Store
+*.local
