@@ -9,6 +9,7 @@
 export {
   MAX_LOD,
   TILE_SIZE_PX,
+  ancestorsOf,
   clampTileIndex,
   decodeTileKey,
   encodeTileKey,
@@ -17,6 +18,7 @@ export {
   tileKeyAt,
   tileSpanWorld,
   tileWorldRect,
+  tilesInvalidatedBy,
   visibleTiles,
   type TileKey,
 } from './tile-key.ts';
@@ -38,4 +40,22 @@ export {
 } from './canvas-compositor.ts';
 export { applyDevicePixelTransform, syncCanvasSize, type CanvasSize } from './canvas-layer.ts';
 export { DebugTileRenderer, NullRenderer, type Renderer } from './renderer.ts';
+export { cullToTile, outlineInTileSpace } from './stroke-path.ts';
+export {
+  buildTileDrawPlan,
+  type DrawPlanOptions,
+  type StyleRun,
+  type TileDrawPlan,
+} from './tile-draw-plan.ts';
+export {
+  CANVAS_BACKGROUND,
+  createRasterSurface,
+  createSceneRasterizer,
+  paintPlan,
+  type RasterSurface,
+  type SceneRasterizer,
+  type SceneRasterizerOptions,
+  type TileContext,
+} from './scene-rasterizer.ts';
+export { clearOverlay, drawOverlayStroke, type OverlayContext } from './overlay-stroke.ts';
 export { TileRenderer, type TileRendererOptions } from './tile-renderer.ts';

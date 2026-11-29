@@ -19,4 +19,10 @@ export {
   type WheelInput,
   type WheelIntent,
 } from './wheel.ts';
-export { attachInput, type InputHandle, type InputHost } from './attach.ts';
+export { attachInput, type InputHandle, type InputHost, type ToolSink } from './attach.ts';
+export {
+  ToolInputRouter,
+  type CoalescedSample,
+  type ToolHost,
+  type ToolPointerSample,
+} from './tool-input.ts';

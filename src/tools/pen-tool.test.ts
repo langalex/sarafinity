@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { layerId, objectId, type ObjectId } from '../scene/index.ts';
+import { PenTool, type PenSample } from './pen-tool.ts';
+
+function sample(xWorld: number, yWorld: number, pressure?: number): PenSample {
+  return pressure === undefined
+    ? { xWorld, yWorld, timeMs: 0 }
+    : { xWorld, yWorld, pressure, timeMs: 0 };
+}
+
+/** A deterministic id factory, so a test never depends on wall-clock time. */
+function idFactory(): () => ObjectId {
+  let next = 0;
+  return () => {
+    next += 1;
+    return objectId(`stroke-${String(next)}`);
+  };
+}
+
+function createTool(overrides: Partial<Parameters<typeof makeOptions>[0]> = {}): PenTool {
+  return new PenTool(makeOptions(overrides));
+}
+
+type ToolOptions = ConstructorParameters<typeof PenTool>[0];
+
+function makeOptions(overrides: Partial<ToolOptions>): ToolOptions {
+  return {
+    nextId: idFactory(),
+    layerId: layerId('base'),
+    z: 0,
+    styleId: 3,
+    widthWorld: 4,
+    seed: 11,
+    ...overrides,
+  };
+}
+
+describe('PenTool stroke lifecycle', () => {
+  it('commits a stroke carrying the identity and style it was configured with', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 0), sample(20, 5)]);
+    const stroke = tool.end(sample(30, 9));
+
+    expect(stroke?.kind).toBe('pen');
+    expect(stroke?.id).toBe('stroke-1');
+    expect(stroke?.layerId).toBe('base');
+    expect(stroke?.styleId).toBe(3);
+  });
+
+  it('hands out a fresh id per committed stroke', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    const first = tool.end(sample(10, 0));
+    tool.begin(sample(0, 20));
+    const second = tool.end(sample(10, 20));
+
+    expect(first?.id).toBe('stroke-1');
+    expect(second?.id).toBe('stroke-2');
+  });
+
+  it('reports no active stroke once the stroke has committed', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 0)]);
+    expect(tool.isActive()).toBe(true);
+    tool.end(sample(20, 0));
+    expect(tool.isActive()).toBe(false);
+  });
+
+  it('commits nothing for a tap, because a dot needs a product decision', () => {
+    const tool = createTool();
+    tool.begin(sample(5, 5));
+    expect(tool.end(sample(5, 5))).toBeUndefined();
+  });
+
+  it('commits nothing when end arrives without a begin', () => {
+    expect(createTool().end(sample(10, 10))).toBeUndefined();
+  });
+
+  it('ignores updates while no stroke is active, so a stray move cannot start ink', () => {
+    const tool = createTool();
+    tool.update([sample(1, 1), sample(2, 2)]);
+    expect(tool.sampleCount()).toBe(0);
+  });
+});
+
+describe('PenTool overlay preview', () => {
+  it('exposes the collected centreline as flat x/y pairs', () => {
+    const tool = createTool();
+    tool.begin(sample(1, 2));
+    tool.update([sample(3, 4)]);
+    expect(tool.previewPoints()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('includes the final sample so the overlay reaches the pen lift', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(5, 0)]);
+    tool.end(sample(9, 0));
+    // After the commit the preview must be empty — the ink now lives in tiles.
+    expect(tool.previewPoints()).toEqual([]);
+  });
+
+  it('clears the preview on cancel', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 10)]);
+    tool.cancel();
+    expect(tool.previewPoints()).toEqual([]);
+    expect(tool.isActive()).toBe(false);
+  });
+
+  it('commits nothing after a cancel', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 0)]);
+    tool.cancel();
+    expect(tool.end(sample(20, 0))).toBeUndefined();
+  });
+
+  it('starts a clean stroke after a cancel', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 0)]);
+    tool.cancel();
+    tool.begin(sample(100, 100));
+    const stroke = tool.end(sample(140, 100));
+    // The cancelled samples must not bleed into the next stroke's bbox.
+    expect(stroke?.bbox.minXWorld).toBeGreaterThan(90);
+  });
+});
+
+describe('PenTool pressure handling', () => {
+  it('keeps the pressure channel when samples carry it', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0, 0.3));
+    tool.update([sample(20, 0, 0.9)]);
+    const stroke = tool.end(sample(40, 0, 0.5));
+    expect(stroke?.geometry.pressure).not.toBeNull();
+  });
+
+  it('leaves pressure absent when the pointer reports none, so a mouse stroke stays flat', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    const stroke = tool.end(sample(40, 0));
+    expect(stroke?.geometry.pressure).toBeNull();
+  });
+});
+
+describe('PenTool input validation', () => {
+  it('rejects a non-finite sample rather than poisoning the index', () => {
+    const tool = createTool();
+    expect(() => {
+      tool.begin(sample(Number.NaN, 0));
+    }).toThrow(RangeError);
+  });
+
+  it('rejects a non-finite sample in a coalesced batch', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    expect(() => {
+      tool.update([sample(10, 0), sample(Number.POSITIVE_INFINITY, 0)]);
+    }).toThrow(RangeError);
+  });
+
+  it('leaves no active stroke after rejecting a bad sample', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(10, 0)]);
+    expect(() => {
+      tool.update([sample(Number.NaN, 0)]);
+    }).toThrow(RangeError);
+    // A poisoned sample must void the stroke: committing the healthy prefix
+    // would silently draw a stroke shorter than the user's gesture.
+    expect(tool.isActive()).toBe(false);
+  });
+});

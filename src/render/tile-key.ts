@@ -14,7 +14,7 @@
 
 import type { CameraState } from '../camera/transform.ts';
 import { viewportWorldRect } from './viewport.ts';
-import type { WorldRect } from '../shared/geometry.ts';
+import { isEmptyWorldRect, type WorldRect } from '../shared/geometry.ts';
 
 /** Tile edge in device pixels (plan §5.2). */
 export const TILE_SIZE_PX = 512;
@@ -175,6 +175,80 @@ export function parentTile(key: TileKey): TileKey | undefined {
     return undefined;
   }
   return { i: Math.floor(key.i / 2), j: Math.floor(key.j / 2), lod: key.lod - 1 };
+}
+
+/**
+ * Every cached ancestor of a tile, finest first, ending at the lod-0 root.
+ *
+ * An edit to a tile also makes every coarser tile that contains it stale: the
+ * compositor falls back to an ancestor while the ideal tile is missing, so a
+ * stale ancestor is visible content, not merely a wasted cache entry.
+ *
+ * @param key - The tile to walk from.
+ * @returns `[key, parent, …, root]`.
+ */
+export function ancestorsOf(key: TileKey): TileKey[] {
+  const chain: TileKey[] = [key];
+  let current = key;
+  for (;;) {
+    const parent = parentTile(current);
+    if (parent === undefined) {
+      return chain;
+    }
+    chain.push(parent);
+    current = parent;
+  }
+}
+
+/**
+ * The tiles an edit's dirty bbox must invalidate at one LOD.
+ *
+ * Every tile whose world rect the bbox touches, including on a shared edge:
+ * touching counts as intersecting (`shared/geometry.ts`) because a stroke that
+ * ends exactly on a tile boundary must be redrawn into the neighbour too, or a
+ * one-pixel seam appears along it.
+ *
+ * This names the tiles at **one** LOD. The caller decides which LODs matter
+ * (plan §13, M2-8 note): only cached or visible ones are re-rasterized, and
+ * stale cache entries are regenerated lazily.
+ *
+ * @param dirtyWorld - The edit's world-space dirty bbox.
+ * @param lod - The LOD to invalidate at.
+ * @returns The affected tiles; empty for an empty rect.
+ * @throws RangeError when `lod` is not an integer in range, or the rect is
+ *   non-finite and would enumerate an unbounded tile set.
+ */
+export function tilesInvalidatedBy(dirtyWorld: WorldRect, lod: number): TileKey[] {
+  if (!Number.isInteger(lod) || lod < 0 || lod > MAX_LOD) {
+    throw new RangeError(`tilesInvalidatedBy: lod out of range, got ${String(lod)}`);
+  }
+  if (isEmptyWorldRect(dirtyWorld)) {
+    return [];
+  }
+  const finite =
+    Number.isFinite(dirtyWorld.minXWorld) &&
+    Number.isFinite(dirtyWorld.minYWorld) &&
+    Number.isFinite(dirtyWorld.maxXWorld) &&
+    Number.isFinite(dirtyWorld.maxYWorld);
+  if (!finite) {
+    throw new RangeError('tilesInvalidatedBy: dirty rect must be finite');
+  }
+  const span = tileSpanWorld(lod);
+  // Touching tiles count, so the max edge floors to the tile that contains it
+  // rather than the one before — a bbox ending exactly on x = 512 invalidates
+  // tile i = 1 as well as i = 0.
+  const minI = Math.floor(dirtyWorld.minXWorld / span);
+  const minJ = Math.floor(dirtyWorld.minYWorld / span);
+  const maxI = Math.floor(dirtyWorld.maxXWorld / span);
+  const maxJ = Math.floor(dirtyWorld.maxYWorld / span);
+
+  const tiles: TileKey[] = [];
+  for (let j = minJ; j <= maxJ; j += 1) {
+    for (let i = minI; i <= maxI; i += 1) {
+      tiles.push({ i: clampTileIndex(i), j: clampTileIndex(j), lod });
+    }
+  }
+  return tiles;
 }
 
 /**

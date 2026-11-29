@@ -57,6 +57,21 @@ describe('keyToCommand', () => {
     // Arrows are safe to claim: ctrl+arrow does not zoom or navigate here.
     expect(keyToCommand('ArrowLeft', true, true).kind).toBe('pan');
   });
+
+  it('maps ctrl+z to undo and ctrl+shift+z to redo', () => {
+    // The universal editing convention, and the keyboard path AGENTS.md §15
+    // requires for every action.
+    expect(keyToCommand('z', false, true).kind).toBe('undo');
+    expect(keyToCommand('Z', true, true).kind).toBe('redo');
+  });
+
+  it('maps ctrl+y to redo for the Windows spelling', () => {
+    expect(keyToCommand('y', false, true).kind).toBe('redo');
+  });
+
+  it('does not claim z without a modifier, so typing on the canvas is unaffected', () => {
+    expect(keyToCommand('z', false, false).kind).toBe('none');
+  });
 });
 
 describe('KeyboardInput', () => {
