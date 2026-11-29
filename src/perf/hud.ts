@@ -1,0 +1,121 @@
+/**
+ * The perf HUD (plan §10.1, M1-2).
+ *
+ * Deliberately plain DOM and plain text: it must not run inside a framework's
+ * reactivity, and it must be cheap enough to update inside a frame. Updates are
+ * throttled to ~4 Hz because a HUD that rewrites text every frame is itself a
+ * per-frame allocation and layout cost (AGENTS.md §10).
+ *
+ * This is a debug affordance, not product chrome — it is hidden unless the URL
+ * asks for it (`?hud=1`) or the user toggles it.
+ */
+
+export interface HudState {
+  readonly refreshHz: number | undefined;
+  readonly budgetMs: number;
+  readonly p50Ms: number;
+  readonly p95Ms: number;
+  readonly maxMs: number;
+  readonly overBudgetCount: number;
+  readonly tileCount: number;
+  readonly cacheBytes: number;
+  readonly hitRate: number;
+  readonly fallbackCount: number;
+  readonly zoom: number;
+  readonly lod: number;
+}
+
+/** Minimum interval between HUD text updates. */
+const UPDATE_INTERVAL_MS = 250;
+
+/**
+ * Renders a compact multi-line readout.
+ *
+ * @param state - The values to show.
+ * @returns Text suitable for a `<pre>`; stable enough to diff visually.
+ */
+export function formatHud(state: HudState): string {
+  const budget = state.budgetMs.toFixed(2);
+  const budgetStatus = state.p95Ms > state.budgetMs ? 'OVER' : 'ok';
+  const cacheMb = (state.cacheBytes / 1024 / 1024).toFixed(1);
+  const hz = state.refreshHz === undefined ? '—' : `${String(state.refreshHz)} Hz`;
+  return [
+    `fps target  ${hz}  budget ${budget} ms  (${budgetStatus})`,
+    `frame      p50 ${state.p50Ms.toFixed(2)}  p95 ${state.p95Ms.toFixed(2)}  max ${state.maxMs.toFixed(2)} ms`,
+    `dropped    ${String(state.overBudgetCount)}`,
+    `tiles      ${String(state.tileCount)} resident  ${cacheMb} MB  hit ${(state.hitRate * 100).toFixed(0)}%`,
+    `fallback   ${String(state.fallbackCount)} blits`,
+    `camera     zoom ${state.zoom.toFixed(2)}  lod ${String(state.lod)}`,
+  ].join('\n');
+}
+
+/**
+ * A mountable HUD element.
+ *
+ * `update` is safe to call every frame: it drops frames until the throttle
+ * window elapses, so callers do not need their own timer.
+ */
+export class PerfHud {
+  private readonly element: HTMLPreElement;
+  private lastUpdateMs = 0;
+  private visible: boolean;
+
+  /**
+   * @param parent - Element to append the HUD to.
+   * @param initiallyVisible - Whether to show it immediately.
+   */
+  constructor(parent: HTMLElement, initiallyVisible: boolean) {
+    this.element = document.createElement('pre');
+    this.element.className = 'perf-hud';
+    this.element.setAttribute('aria-hidden', 'true');
+    this.element.style.cssText = [
+      'position:fixed',
+      'left:8px',
+      'bottom:8px',
+      'margin:0',
+      'padding:8px 10px',
+      'font:11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace',
+      'color:#c7f0ff',
+      'background:rgba(8,8,16,0.78)',
+      'border:1px solid rgba(120,200,255,0.35)',
+      'border-radius:6px',
+      'pointer-events:none',
+      'white-space:pre',
+      'z-index:10',
+    ].join(';');
+    this.visible = initiallyVisible;
+    this.element.style.display = initiallyVisible ? 'block' : 'none';
+    parent.append(this.element);
+  }
+
+  /**
+   * Updates the readout, throttled.
+   *
+   * @param state - Current values.
+   * @param nowMs - Frame timestamp, used for throttling.
+   * @param force - Write even inside the throttle window. Callers pass this on
+   *   the last frame of a burst, because no later frame will arrive to write it.
+   */
+  update(state: HudState, nowMs: number, force = false): void {
+    if (!this.visible) {
+      return;
+    }
+    if (!force && nowMs - this.lastUpdateMs < UPDATE_INTERVAL_MS) {
+      return;
+    }
+    this.lastUpdateMs = nowMs;
+    this.element.textContent = formatHud(state);
+  }
+
+  /** Shows or hides the HUD. */
+  toggle(): boolean {
+    this.visible = !this.visible;
+    this.element.style.display = this.visible ? 'block' : 'none';
+    return this.visible;
+  }
+
+  /** Removes the HUD from the DOM. */
+  dispose(): void {
+    this.element.remove();
+  }
+}
