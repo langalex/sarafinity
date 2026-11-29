@@ -1,8 +1,8 @@
 /**
  * Public surface of the `camera` module (plan §4.1).
  *
- * Pure camera state and transforms. Imports only shared utilities — never render,
- * input, or UI (AGENTS.md §7).
+ * Pure camera state, projection, and state transitions. Imports only shared
+ * utilities — never render, input, or UI (AGENTS.md §7).
  */
 
 export {
@@ -13,3 +13,4 @@ export {
   type ScreenPoint,
   type WorldPoint,
 } from './transform.ts';
+export { fitToContent, panByScreen, zoomToCursor } from './ops.ts';

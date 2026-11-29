@@ -1,8 +1,50 @@
 # M0 — Device spike results
 
-**Status: not yet run.** The harnesses exist; the numbers below must be filled in
-from real devices. Plan M0-9 is a **go/no-go review** gated on this table being
-populated, so an empty row is an open risk, not a formality.
+**Status: FAILED — the recorded numbers are measurement artifacts, not device
+data. M0-9 is open and M1 proceeded on an assumption, not on evidence.**
+
+The "add measurements" commit (`e0b0e13`) filled this table on 2026-11-29. Those
+values were later checked against the harness source and by running the pages,
+and they do not measure what the table claims:
+
+| Spike | Recorded | What it actually measures |
+|---|---|---|
+| M0-3 composite | p50/p95 17 ms | **rAF cadence, not composite cost.** The metric is `timestampMs - lastTimestamp`. Running the page with 4 tiles and with 20 tiles both report 16.70 ms; only at 64 tiles does a frame drop. It cannot distinguish any workload. |
+| M0-2 raster | 17 ms (over budget) | **A single pathological tile.** `buildStroke` confines all strokes to `areaPx = 512`, so "2000 strokes + 200 texts" is one 512² fill. Measured scaling: 100 strokes → 1.10 ms, 500 → 5.30 ms, 2000 → 16.62 ms. Linear in object count confirms a single-tile fill. Real tiles draw only intersecting objects. |
+| M0-6 pencil | 17 ms; pressure 0.5 | **`0.5` is the fallback for `pressure <= 0`** (`spikes/pencil/main.ts`), i.e. "no pressure was reported". Only `pointerdown` is counted, so ~1 coalesced event/frame is expected and the metric cannot support a latency claim. |
+| M0-4 OPFS | "unavailable" | **The guard checks the wrong global.** `typeof FileSystemSyncAccessHandle` is tested on the main thread (`spikes/opfs/main.ts`), but the handle only exists in a worker, which then throws. |
+| every R2 row | — | Never populated. |
+
+The tell is that "17 ms" appears in every row: that is one 60 Hz frame period,
+not a measurement.
+
+## What this means for M1
+
+M1 was built **on the assumption that the plan §2.1 budgets hold**. Concretely,
+we assume a 512² tile of realistic density rasterizes within 4 ms on R1, and that
+Canvas2D can composite a screenful of tiles inside 8.3 ms. Neither is measured.
+
+Consequences to carry forward:
+
+- M1's exit criterion ("≤8.3 ms p95 pan/zoom with 10k objects") **cannot be
+  claimed** until the harnesses are fixed and re-run on hardware.
+- Do not open the plan §5.7 WebGL escape hatch on the strength of the old
+  numbers — they would have justified it for the wrong reason.
+- Do not treat M0-9 as passed. It is an open risk, tracked here.
+
+## Fixes needed before a re-run
+
+1. **Composite:** time `performance.now()` around the `drawImage` loop; the loop's
+   own elapsed time is the composite cost. Report it separately from frame time.
+2. **Raster:** parameterise the document area so the spike reports both a
+   per-tile cost at realistic density and an explicitly-labelled worst case.
+   State the object count per tile in the output.
+3. **Pencil:** omit the pressure row when no sample reported pressure > 0; count
+   coalesced samples across the whole stroke, not just `pointerdown`.
+4. **OPFS:** move the `FileSystemSyncAccessHandle` check into the worker that
+   uses it, and report the typed worker error rather than a main-thread guess.
+
+Then re-run on both R1 and R2 via `npm run spikes:https` and replace the table.
 
 ## How to run
 

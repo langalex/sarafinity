@@ -1,0 +1,41 @@
+/**
+ * Public surface of the `render` module (plan §4.1).
+ *
+ * Tiles, LOD, compositing, and the single rAF scheduler. `render` reads scene and
+ * camera state and emits pixels; it never imports UI or persistence
+ * (AGENTS.md §7).
+ */
+
+export {
+  MAX_LOD,
+  TILE_SIZE_PX,
+  clampTileIndex,
+  decodeTileKey,
+  encodeTileKey,
+  idealLod,
+  parentTile,
+  tileKeyAt,
+  tileSpanWorld,
+  tileWorldRect,
+  visibleTiles,
+  type TileKey,
+} from './tile-key.ts';
+export { viewportWorldRect } from './viewport.ts';
+export { TileCache, tileByteSize, type CacheStats } from './tile-cache.ts';
+export { FrameScheduler, type FrameHost, type SchedulerStats } from './scheduler.ts';
+export {
+  buildBlitList,
+  fallbackChain,
+  projectBlitRect,
+  snapToDevicePixel,
+  type BlitEntry,
+  type TileProbe,
+} from './compositor.ts';
+export {
+  compositeFrame,
+  type CompositeResult,
+  type CompositorSource,
+} from './canvas-compositor.ts';
+export { applyDevicePixelTransform, syncCanvasSize, type CanvasSize } from './canvas-layer.ts';
+export { DebugTileRenderer, NullRenderer, type Renderer } from './renderer.ts';
+export { TileRenderer, type TileRendererOptions } from './tile-renderer.ts';
