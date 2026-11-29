@@ -1,0 +1,141 @@
+/**
+ * The deduplicated style table (plan §6.1, §7.6; M2-3).
+ *
+ * A style is `(color, opacity, width, blend)` and is **deduplicated by value**
+ * (plan §7.6 "Data model and rendering"). Picking from the palette therefore
+ * reuses an existing row most of the time, which is what keeps the style table
+ * tiny and the per-object style reference a small integer.
+ *
+ * Two rules hold this together:
+ *
+ * - **Color is stored as resolved sRGB hex, never as a palette index.** A palette
+ *   change must not alter existing artwork (plan §7.6), so the object's style
+ *   records the value the user saw, not a pointer to the swatch they picked.
+ * - **The hex is validated at intern time.** The PDF export path parses these
+ *   values, so an invalid one fails here — where the caller can be fixed — rather
+ *   than at print time in front of a user.
+ */
+
+import type { StyleId } from './types.ts';
+
+/** Blend modes the tile rasterizer supports. A closed set, not the DOM's string. */
+export type BlendMode = 'source-over' | 'multiply';
+
+/** The four properties that identify a style (plan §7.6). */
+export interface StyleSpec {
+  /** Resolved sRGB color, `#rrggbb`. Lowercase and uppercase are distinct. */
+  readonly colorHex: string;
+  /** `[0, 1]`; this is the tool's opacity, never a per-swatch value. */
+  readonly opacity: number;
+  /** Stroke width in world units; always positive. */
+  readonly widthWorld: number;
+  readonly blend: BlendMode;
+}
+
+/** The id of the first style a fresh table hands out. */
+export const DEFAULT_STYLE_ID: StyleId = 1;
+
+const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Validates a style, throwing rather than interning something unusable.
+ *
+ * @param spec - The candidate style.
+ * @throws RangeError when a field is out of its domain.
+ */
+function assertValidSpec(spec: StyleSpec): void {
+  if (!HEX_PATTERN.test(spec.colorHex)) {
+    throw new RangeError(`style: colorHex must be #rrggbb, got ${spec.colorHex}`);
+  }
+  if (!Number.isFinite(spec.opacity) || spec.opacity < 0 || spec.opacity > 1) {
+    throw new RangeError(`style: opacity must be in [0, 1], got ${String(spec.opacity)}`);
+  }
+  if (!Number.isFinite(spec.widthWorld) || spec.widthWorld <= 0) {
+    throw new RangeError(`style: widthWorld must be positive, got ${String(spec.widthWorld)}`);
+  }
+}
+
+/**
+ * Builds the dedupe key for a style.
+ *
+ * A single string key rather than nested maps: the table is interned per edited
+ * stroke, and one `Map` lookup with a precomputed key is the cheapest correct
+ * thing. The separator is a character no field can contain — the hex field is
+ * pattern-checked and the rest are numbers — so two different styles cannot
+ * collide into one key.
+ *
+ * @param spec - The style to key.
+ * @returns A string that is equal only for equal styles.
+ */
+function styleKey(spec: StyleSpec): string {
+  return `${spec.colorHex}|${String(spec.opacity)}|${String(spec.widthWorld)}|${spec.blend}`;
+}
+
+/**
+ * An append-only, value-deduplicated style table.
+ *
+ * Ids start at {@link DEFAULT_STYLE_ID} and are dense: `id - 1` indexes the
+ * array. Density matters because a loaded document supplies a table whose ids
+ * the file format already chose, so `define` takes the id rather than assigning
+ * one, and a hole would make storage and memory disagree about what id 7 means.
+ */
+export class StyleTable {
+  private readonly specs: StyleSpec[] = [];
+  private readonly byKey = new Map<string, StyleId>();
+
+  /**
+   * Returns the id for a style, adding it if it is new.
+   *
+   * @param spec - The style to intern.
+   * @returns Its stable id.
+   * @throws RangeError when the style is invalid.
+   */
+  intern(spec: StyleSpec): StyleId {
+    assertValidSpec(spec);
+    const existing = this.byKey.get(styleKey(spec));
+    if (existing !== undefined) {
+      return existing;
+    }
+    const id = this.specs.length + 1;
+    this.specs.push(spec);
+    this.byKey.set(styleKey(spec), id);
+    return id;
+  }
+
+  /**
+   * Adds a style at an explicitly chosen id, for document load.
+   *
+   * @param id - The id the file format used; must be the next dense id.
+   * @param spec - The style.
+   * @throws RangeError when the id would leave a hole or the style is invalid.
+   * @throws Error when the id is already defined.
+   */
+  define(id: StyleId, spec: StyleSpec): void {
+    assertValidSpec(spec);
+    if (id >= 1 && id <= this.specs.length) {
+      throw new Error(`style: id ${String(id)} is already defined`);
+    }
+    if (id !== this.specs.length + 1) {
+      throw new RangeError(
+        `style: id ${String(id)} would leave a hole; expected ${String(this.specs.length + 1)}`,
+      );
+    }
+    this.specs.push(spec);
+    this.byKey.set(styleKey(spec), id);
+  }
+
+  /**
+   * Looks up a style by id.
+   *
+   * @param id - The style id.
+   * @returns The style, or `undefined` when no such id was interned.
+   */
+  get(id: StyleId): StyleSpec | undefined {
+    return this.specs[id - 1];
+  }
+
+  /** Number of distinct styles. */
+  size(): number {
+    return this.specs.length;
+  }
+}

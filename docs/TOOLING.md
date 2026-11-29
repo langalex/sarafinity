@@ -89,6 +89,12 @@ carry no ADR:
 | `@sveltejs/vite-plugin-svelte` | 7.3.2 | Svelte compile for Vite 8. |
 | `@playwright/test` | 1.65.1 | plan §12.1 integration, golden, a11y. |
 | `@types/node` | 26.6.11 | `playwright.config.ts` reads `process.env`; type-only, zero bundle cost. |
+| `rbush` | 4.0.1 | Plan §6.3 spatial index. Runtime dep, MIT, one transitive (`quickselect`, ISC). See ADR 0003. |
+| `@types/rbush` | 4.0.0 | Types for the above; dev-only. |
+| `fast-check` | 4.5.0 | Plan §12.1 property tests. Dev-only, zero bundle cost. See ADR 0003. |
+
+`rbush`, `@types/rbush`, and `fast-check` were added with explicit approval
+(AGENTS.md §12/§17) and recorded in ADR 0003.
 
 `@types/node` was added with explicit approval (AGENTS.md §17). Note that
 `exactOptionalPropertyTypes` is enabled, so an optional config property cannot be
