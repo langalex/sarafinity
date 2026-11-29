@@ -1,34 +1,48 @@
 /**
  * Application bootstrap: the composition root (AGENTS.md §7).
  *
- * M1: an infinite canvas that pans and zooms over a synthetic document's cached
- * tiles. No tools yet — those are M2.
+ * Owns the camera and the shared scaffolding, then picks one of two app
+ * variants:
  *
- * This file is the only place allowed to import across module boundaries freely.
- * It wires the pieces together and owns one piece of mutable state — the camera —
- * and delegates the frame body to `frame.ts`, because a 96-line `boot` is a
- * review defect (AGENTS.md §6).
+ * - **`createDrawingApp`** (default) — the pen on an empty canvas. This is the
+ *   product; see `drawing-app.ts`.
+ * - **`createBenchApp`** (`?mode=bench`) — the M1 synthetic document, kept as a
+ *   diagnostic because it is still the only way to measure composite cost at a
+ *   known object count without a file format (plan M1-9, M1-10).
+ *
+ * This file is the only one allowed to import across module boundaries freely.
+ * The shared scaffolding (camera, canvas sizing, frame loop, resize) lives in
+ * `app-boot.ts` so neither variant re-derives it.
  */
 
 import type { CameraState } from '../camera/index.ts';
 import type { WorldRect } from '../shared/index.ts';
-import { attachInput, type InputHandle, type InputHost } from '../input/index.ts';
+import { attachInput, type InputHandle } from '../input/index.ts';
 import { PerfHud } from '../perf/hud.ts';
 import { generateSyntheticDocument } from '../perf/synthetic-document.ts';
 import {
   DebugTileRenderer,
-  FrameScheduler,
   NullRenderer,
   TileCache,
   TileRenderer,
-  syncCanvasSize,
   visibleTiles,
+  type FrameScheduler,
   type Renderer,
   type TileKey,
 } from '../render/index.ts';
 import { mountShell, type AppShell } from './shell.ts';
 import { createTileRasterizer } from './tile-rasterizer.ts';
 import { createFrameBody } from './frame.ts';
+import {
+  createCamera,
+  createInputHost,
+  createScheduler,
+  listenForResize,
+  resizeCanvasPair,
+  type AppPieces,
+  type AppState,
+} from './app-boot.ts';
+import { createDrawingApp } from './drawing-app.ts';
 
 /** Tile cache budget: plan §5.3 default, to be validated against M0-7's ceiling. */
 const TILE_CACHE_BYTES = 64 * 1024 * 1024;
@@ -52,13 +66,8 @@ const BENCH_AREA_WORLD = 3000;
  */
 const RASTER_BUDGET_MS = 4;
 
-/** Mutable state the frame body and input share. */
-export interface AppState {
-  camera: CameraState;
-}
-
 /** Everything `boot` builds, so teardown can undo exactly it. */
-interface App {
+export interface App {
   readonly scheduler: FrameScheduler;
   readonly input: InputHandle;
   readonly cache: TileCache;
@@ -102,31 +111,36 @@ function createApp(
   params: URLSearchParams,
 ): App {
   const state: AppState = { camera: createCamera(shell) };
-  const resizeCanvases = (): void => {
-    const measured = shell.measure();
-    syncCanvasSize(shell.sceneCanvas, measured.widthPx, measured.heightPx, measured.dpr);
-    syncCanvasSize(shell.overlayCanvas, measured.widthPx, measured.heightPx, measured.dpr);
-    state.camera = {
-      ...state.camera,
-      viewportWidthPx: measured.widthPx,
-      viewportHeightPx: measured.heightPx,
-      dpr: measured.dpr,
-    };
-  };
-  resizeCanvases();
+  resizeCanvasPair(shell, state);
 
   const cache = new TileCache(TILE_CACHE_BYTES);
+  const pieces: AppPieces = {
+    shell,
+    sceneCtx,
+    state,
+    cache,
+    renderer: createRenderer(cache, params),
+    hud: new PerfHud(shell.container, params.get('hud') === '1'),
+    scheduler: createScheduler(),
+  };
+  return params.get('mode') === 'bench' ? createBenchApp(pieces) : createDrawingApp(pieces);
+}
+
+/**
+ * Builds the M1 bench: the synthetic document, pan and zoom, no drawing.
+ *
+ * Kept as a diagnostic path because it is still the only way to measure
+ * composite cost against a known object count without a file format.
+ */
+function createBenchApp(pieces: AppPieces): App {
+  const { shell, sceneCtx, state, cache, renderer, hud, scheduler } = pieces;
   const document = generateSyntheticDocument({
     strokeCount: BENCH_STROKE_COUNT,
     seed: 42,
     areaWorld: BENCH_AREA_WORLD,
   });
   const rasterizer = createTileRasterizer(document);
-  const renderer = createRenderer(cache, params);
-  const hud = new PerfHud(shell.container, params.get('hud') === '1');
-  const scheduler = createScheduler();
   const input = attachInput(shell.container, createInputHost(state, scheduler));
-
   state.camera = centerOnDocument(state.camera, document.bounds);
 
   const ensureVisibleTiles = createTileFiller(state, cache, rasterizer, scheduler);
@@ -140,7 +154,9 @@ function createApp(
     cache,
     hud,
     renderer,
-    detachResize: listenForResize(resizeCanvases, scheduler),
+    detachResize: listenForResize(() => {
+      resizeCanvasPair(shell, state);
+    }, scheduler),
   };
 }
 
@@ -165,7 +181,7 @@ function centerOnDocument(camera: CameraState, bounds: WorldRect): CameraState {
 }
 
 /**
- * Builds the budgeted tile filler (plan §5.4).
+ * Builds the budgeted tile filler for the bench (plan §5.4).
  *
  * Stops at `RASTER_BUDGET_MS` and asks for another frame, so a cold cache fills
  * over several frames instead of stalling one for a second. Tiles not yet
@@ -210,60 +226,6 @@ function createRenderer(cache: TileCache, params: URLSearchParams): Renderer {
     return new NullRenderer();
   }
   return new TileRenderer({ cache });
-}
-
-/** Builds the initial camera from the measured viewport. */
-function createCamera(shell: AppShell): CameraState {
-  const measured = shell.measure();
-  return {
-    centerWorldX: 0,
-    centerWorldY: 0,
-    zoom: 1,
-    viewportWidthPx: measured.widthPx,
-    viewportHeightPx: measured.heightPx,
-    dpr: measured.dpr,
-  };
-}
-
-/** Creates the single frame loop bound to the browser's rAF. */
-function createScheduler(): FrameScheduler {
-  return new FrameScheduler({
-    request: (callback) => {
-      requestAnimationFrame(callback);
-    },
-    cancel: () => {
-      // One outstanding frame and no id handle: rAF cannot be cancelled by
-      // timestamp, and the loop stops scheduling itself when idle instead.
-    },
-    onFrame: () => undefined,
-  });
-}
-
-/** The camera accessors input needs; input never renders (plan §4.2 inv. 1). */
-function createInputHost(state: AppState, scheduler: FrameScheduler): InputHost {
-  return {
-    camera: () => state.camera,
-    setCamera: (next) => {
-      state.camera = next;
-    },
-    requestFrame: () => {
-      scheduler.requestFrame();
-    },
-  };
-}
-
-/** Subscribes to resize events; returns a detach function. */
-function listenForResize(onResize: () => void, scheduler: FrameScheduler): () => void {
-  const handle = (): void => {
-    onResize();
-    scheduler.requestFrame();
-  };
-  window.addEventListener('resize', handle);
-  window.addEventListener('orientationchange', handle);
-  return () => {
-    window.removeEventListener('resize', handle);
-    window.removeEventListener('orientationchange', handle);
-  };
 }
 
 boot();

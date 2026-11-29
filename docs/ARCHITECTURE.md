@@ -1,27 +1,36 @@
 # Architecture
 
 **This document describes the code as it exists today.** It covers M1 (the
-infinite canvas) plus the M2 work landed so far: the scene model, ops, undo, the
-spatial index, the style table, and the pen geometry pipeline. Modules listed in
-the plan's map (§4.1) but not described here do not exist yet. If this doc and
-the source disagree, the doc is wrong.
+infinite canvas) and the M2 work landed so far: the scene model, ops, undo, the
+spatial index, the style table, the pen geometry pipeline, and the drawing
+vertical slice (tool → commit → dirty tiles → overlay). Modules listed in the
+plan's map (§4.1) but not described here do not exist yet. If this doc and the
+source disagree, the doc is wrong.
 
-## Status: M2 in progress — scene model and pen geometry
+## Status: M2 in progress — the pen draws end to end
 
 The repository contains the toolchain, the camera, tile math, a tile cache, a
 single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
-bench, and now:
+bench, and:
 
 - **`src/scene/`** — object types, `SceneStore`, ops with inverses, a bounded
   undo stack, an rbush-backed spatial index, a deduplicated style table, and the
   pen pipeline (smoothing → resampling → outline → bbox).
+- **`src/tools/`** — `PenTool` collects samples into a stroke; `ToolSession` is
+  the commit path (add → inverse op → dirty tiles).
+- **`src/render/`** additions — the scene rasterizer, tile draw plans, overlay
+  stroke rendering, and dirty-tile invalidation.
 - **ADR 0003** — rbush and fast-check were added, verified, and recorded.
+- **ADR 0004** — dirty-tile invalidation: eager at the commit-time LOD and its
+  cached ancestors, lazy elsewhere.
 
-What is still M1-era: **the app does not draw.** There is no tool, no overlay
-stroke, no commit path, and the bench rasterizer still draws the synthetic
-document rather than scene objects. The pen pipeline produces a `PenStroke`, but
-nothing calls `buildPenStroke` from input yet. Those are the remaining M2 tasks
-(M2-4, M2-5, M2-7, M2-8) and M2-9 onward. Persistence is M4.
+**What draws today:** the default app is the pen on an empty canvas. A pointer
+drag commits a stroke, which invalidates its tiles and rasterizes into the shared
+tile cache; pan and zoom, ctrl+wheel, keyboard pan/zoom, and ctrl+z/y undo/redo
+work. `?mode=bench` keeps the M1 synthetic-document bench for measuring
+composite cost. What is **not** built: eraser (M2-9), pen presets (M2-10), the
+palette and tool settings UI (M2-11…M2-14), and persistence (M4). A tap commits
+nothing — the dot's appearance is an open product question, not an oversight.
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
 measurement artifacts and could not be trusted. M1 and M2 proceed on the
@@ -32,24 +41,34 @@ measurement. See `docs/spikes.md`.
 
 ```
 index.html
-  └─ src/app/main.ts            composition root: camera state, wiring
-       ├─ src/app/shell.ts      two stacked canvases, touch-action:none
-       ├─ src/app/tile-rasterizer.ts   bench document → ImageBitmap tiles
+  └─ src/app/main.ts            composition root: camera, variant choice, teardown
+       ├─ src/app/app-boot.ts   shared scaffolding: camera, resize, scheduler, input host
+       ├─ src/app/drawing-app.ts  the drawing variant: wires session + frame + input
+       ├─ src/app/drawing.ts    the drawing session: scene, tool, commit path
+       ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
        ├─ src/app/frame.ts      the per-frame body
-       ├─ src/input/            gestures + wheel → camera commands
+       ├─ src/app/shell.ts      two stacked canvases, touch-action:none
+       ├─ src/app/tile-rasterizer.ts   bench document → ImageBitmap tiles (bench mode)
+       ├─ src/tools/            pen tool + commit path
+       ├─ src/scene/            object model, store, undo, index, pen geometry
+       ├─ src/input/            gestures + wheel + tool routing
        ├─ src/camera/           projection and camera ops
-       ├─ src/render/           tiles, LOD, cache, scheduler, compositor
+       ├─ src/render/           tiles, LOD, cache, scheduler, compositor, raster
        └─ src/perf/             refresh rate, HUD, synthetic document
 ```
 
 `src/app/main.ts` is the only file allowed to import across module boundaries
-freely; nothing may import `app` (AGENTS.md §7). It owns exactly one piece of
-mutable state — the camera — and delegates the frame body to `frame.ts` so that
-booting stays under the 50-line function limit.
+freely; nothing may import `app` (AGENTS.md §7). It owns the camera, builds the
+shared scaffolding via `app-boot.ts`, and picks one of two app variants — drawing
+(`drawing-app.ts`, default) or bench (`?mode=bench`, in `main.ts`).
 
-`src/scene/` is **not yet wired into the app**: it is a complete, tested module
-waiting for the M2 tool and commit-path tasks. That is deliberate — the scene and
-the renderer stay decoupled until the tool exists to drive them.
+`src/app/drawing.ts` is the seam where the modules meet. It is deliberately
+mechanical: every interesting rule lives in the module it belongs to, and this
+file only encodes the **ordering contract** no single module can state — input
+appends and asks for a frame; the frame drains dirty tiles within a budget, then
+composites, then draws the overlay. The dirty queue it drives lives in
+`dirty-tile-queue.ts` so the budget and dedupe rules are testable without a
+canvas.
 
 ## Modules
 
@@ -96,6 +115,10 @@ path while the ops stay individually testable.
 | `canvas-layer.ts` | backing-store sizing and the dpr transform |
 | `renderer.ts` | the `Renderer` seam, `NullRenderer`, `DebugTileRenderer` |
 | `tile-renderer.ts` | the production renderer: draws cached tiles |
+| `stroke-path.ts` | cull a stroke to a tile, build its outline in tile-local units |
+| `tile-draw-plan.ts` | pure paint list: z-order, style batching, missing-style report |
+| `scene-rasterizer.ts` | the `Path2D` adapter that fills a draw plan into a tile |
+| `overlay-stroke.ts` | the in-progress stroke on the overlay canvas |
 
 Load-bearing rules:
 
@@ -117,6 +140,31 @@ Load-bearing rules:
   ancestor; drawing it once per child multiplies blit cost for no visual change.
 - **Blit rects are snapped to whole device pixels**, and size is derived from
   snapped edges, so neighbours share an exact edge and no seam appears.
+
+Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
+`scene-rasterizer.ts`:
+
+- **Cull before tracing.** A tile queries the spatial index for its world rect;
+  a stroke outside it is never traced. At lod 0 a tile is 512 units and a
+  document spans ±1e6, so without culling every tile would draw everything.
+- **Rasterize in tile-local coordinates.** Geometry is `Float32Array`, whose
+  quantum at (1e6, 1e6) is ~0.06 units. Subtracting the tile origin before the
+  path is built is what keeps a 256× zoom sub-pixel accurate (plan §5.1).
+- **Paint order is (layer, z, id).** The id tiebreak keeps two objects at the same
+  `z` in a stable order across devices and reloads; `localeCompare` is avoided
+  because paint order must not depend on runtime locale data.
+- **Adjacent strokes sharing a style form one run**, and one state setup is made
+  per run rather than per object. Only *adjacent* strokes merge — merging across
+  a different style would reorder the z stack.
+- **A missing style row is reported, not guessed.** An uninterned style is a load
+  or interning bug; painting it a default colour would hide the bug behind
+  plausible artwork.
+- **One `fill()` per stroke with the nonzero rule**, which is the plan's answer to
+  self-intersection (§7.1): a stroke crossing itself fills its crossings rather
+  than punching holes.
+- **The overlay is CSS pixels with `dpr` applied once** by `setTransform`, the same
+  rule as the compositor. The preview is a simple vector polyline, not the
+  committed outline: it is redrawn every frame and must stay cheap.
 
 ### `src/render/scheduler.ts` — one loop, idle when nothing is dirty
 
@@ -148,6 +196,45 @@ camera; `attach.ts` wires listeners.
 - Handlers use `offsetX/offsetY`, never `getBoundingClientRect`, and never touch
   a canvas (invariant 1).
 
+`tool-input.ts` arbitrates between the camera and the drawing tool:
+
+- **The tool reports whether the recognizer should also see an event.** A pen
+  stroke must not pan the camera; a pinch must not draw. When no tool is mounted
+  the camera owns every pointer, which is the bench's behaviour.
+- **A second pointer voids the stroke and disables drawing for the rest of the
+  gesture.** Re-armed only when every pointer lifts, so one palm cannot disable
+  ink for the session while a stray third finger cannot start a new stroke
+  mid-pinch.
+- **Coalesced samples are appended once per frame**, read from
+  `getCoalescedEvents`; a platform that does not implement it falls back to the
+  event's own position, so input still works where coalescing does not.
+- **Only a pen's pressure is trusted as width input.** A mouse reports 0.5 while
+  down and a finger often reports 0 or 0.5; treating those as real pressure would
+  give every mouse stroke a mid-pressure width.
+- **Pointer capture is best-effort.** `setPointerCapture` throws for a pointer the
+  browser no longer considers active; aborting the handler there is exactly how a
+  palm fails to cancel a stroke, so a `NotFoundError` is tolerated and anything
+  else still throws.
+
+### `src/tools/` — turning a gesture into a scene object
+
+| File | Responsibility |
+|---|---|
+| `pen-tool.ts` | collect samples; reject non-finite input; build a `PenStroke` on lift |
+| `tool-session.ts` | the commit path: add to store, push the inverse op, report dirty tiles |
+
+- **A tap commits nothing.** A one-sample dot's appearance is an open product
+  question; refusing is honest, inventing one silently is not.
+- **A non-finite sample voids the stroke.** Committing the healthy prefix draws a
+  stroke shorter than the gesture; dropping the bad sample draws a straight line
+  across the gap. Both lie about input the tool cannot represent.
+- **Pressure is all-or-nothing per stroke, decided by the first sample.** A later
+  sample that omits the field carries the last value forward rather than tapering
+  the stroke to a hairline.
+- **The commit is atomic** (add + inverse op), and the dirty tiles are derived
+  from the stroke's own bbox at the camera's current ideal LOD — the caller
+  cannot commit ink and forget to invalidate it.
+
 ### `src/perf/` — instrumentation
 
 `refresh-rate.ts` measures the display cadence rather than hard-coding 16.6 ms:
@@ -161,11 +248,39 @@ pathological tile rather than a document; the bench must not repeat that.
 
 ### `src/app/` — composition
 
-`tile-rasterizer.ts` draws the synthetic document into `ImageBitmap`s, working in
-tile-local coordinates (plan §5.1) and culling by bbox first (invariant 7). The
-filler in `main.ts` is **budgeted** at `RASTER_BUDGET_MS` per frame: a cold cache
-otherwise rasterizes every visible tile in one frame, which was measured at
-1.2 s for 64 tiles — a 150-frame stall.
+`main.ts` picks one of two variants: `createDrawingApp` (default) or
+`createBenchApp` (`?mode=bench`). Both share the camera, the tile cache, the
+renderer, the HUD, and the single scheduler; they differ only in what produces
+tiles.
+
+`drawing.ts` builds the drawing session and exposes the two things the app needs —
+a tool router for input and a `DrawingSession` for the frame body. Its rules:
+
+- **One tile cache, shared with the bench.** Drawing and panning obey one memory
+  budget and one eviction policy rather than growing a second.
+- **The dirty queue is deduplicated and budget-drained.** A stroke crossing four
+  tiles at two edits must not quadruple the work, and a frame may spend only
+  `RASTER_BUDGET_MS` on it.
+- **A commit also invalidates cached ancestors.** While the ideal tile rasterizes
+  the compositor falls back to a coarse ancestor, so a stale ancestor is visible
+  content, not merely a wasted cache entry.
+- **Undo and redo dirty the tiles their object occupied.** `store.takeDirty()` is
+  read *before* the mutation, because undo is just another edit.
+
+The **pan filler** rasterizes visible tiles that are not resident: a revealed tile
+has never been drawn, so it is not dirty, it is simply absent. Dirty tiles are
+drained first each frame, so a pan never shows stale content in a region that was
+just edited. The filler is budgeted at `RASTER_BUDGET_MS` per frame — a cold cache
+otherwise rasterizes every visible tile in one frame, measured at 1.2 s for 64
+tiles, a 150-frame stall.
+
+`tile-rasterizer.ts` is the bench's rasterizer: it draws the synthetic document
+rather than scene objects, working in tile-local coordinates and culling by bbox
+first. It exists only for `?mode=bench`.
+
+The frame body (`frame.ts`) enforces the per-frame order: dirty tiles → revealed
+tiles → composite → overlay → HUD. Drawing it in any other order lets a stale
+tile or a ghost overlay reach the screen.
 
 Degradation ladder (plan §10.5) is not implemented yet; `?renderer=debug` and
 `?renderer=none` exist as diagnostic modes.
@@ -221,9 +336,10 @@ Load-bearing rules:
 ## Dependency direction
 
 ```
-app     → input, perf, render, camera, shared
-input   → camera, shared
-render  → camera, perf, shared
+app     → input, perf, render, camera, scene, tools, shared
+input   → camera, tools (types only), shared
+tools   → scene, render (tile math only), camera (types only), shared
+render  → camera, perf, scene (types + pen outline), shared
 camera  → shared
 perf    → shared
 scene   → shared
@@ -232,19 +348,29 @@ shared  → (nothing)
 
 No cycles. Cross-module imports go through each module's `index.ts`.
 
-`scene` is complete but **not yet imported by `app`**: the tool and commit path
-that will drive it are M2-4/M2-7.
+Two directions are worth naming because they are one step away from a cycle:
+
+- **`input → tools` is a type-only import.** The router's host is an interface
+  whose methods the app supplies, so `input` never constructs a tool; without
+  that, `tools` calling back into `input` would close a cycle.
+- **`render → scene` is types plus the pure pen outline.** The rasterizer rebuilds
+  a stroke's outline, which is scene's geometry function; it reads scene *data*
+  but `scene` never imports `render`. The outline builder is pure, so this is a
+  function dependency, not a state one.
 
 ## Testing today
 
-- **Unit** (`vite-plus/test`, `node` env, no DOM): 314 tests across camera,
-  shared geometry and PRNG, tile keys and LOD, the tile cache (including
-  bitmap-close-on-evict and LRU order), the scheduler (driven by a fake frame
-  host — no timers), the compositor, gestures, wheel handling, the synthetic
-  generator, and the whole `scene` module.
+- **Unit** (`vite-plus/test`, `node` env, no DOM): 429 tests across camera,
+  shared geometry and PRNG, tile keys, LOD, and dirty-tile invalidation, the tile
+  cache (including bitmap-close-on-evict and LRU order), the scheduler (driven by
+  a fake frame host — no timers), the compositor, the scene rasterizer's call
+  pattern, the overlay projection, gestures, wheel handling, tool routing, the
+  pen tool, the commit session, the synthetic generator, and the whole `scene`
+  module.
 - **Property** (`fast-check`): store/index consistency under arbitrary
-  add/remove sequences and arbitrary query rects; outline containment. These
-  guard the invariants example tests can only sample.
+  add/remove sequences and arbitrary query rects; outline containment; the
+  rasterizer never producing a non-finite coordinate. These guard invariants
+  example tests can only sample.
 - **Perf**: `spatial-index.perf.test.ts` bulk-loads 100k objects and asserts the
   viewport query median. Measured 48.9 ms load, 0.011 ms query p50 (plan §6.3
   budget is 0.3 ms).
@@ -252,9 +378,15 @@ that will drive it are M2-4/M2-7.
   no-op under `vp test`; the guard that actually bites is a `@ts-expect-error`
   checked by `vp check`.
 - **e2e** (Playwright, Chromium): boot and canvas sizing, HUD toggle, drag and
-  ctrl+wheel without console errors, and the idle-loop assertions above.
-- **No golden-image, fuzz, or canvas raster harness exists yet.** Golden images
-  start with M2's pen presets and the M3 brushes; fuzz with M4's parser.
+  ctrl+wheel without console errors, the idle-loop assertions, and — for
+  drawing — that a drag leaves ink, that ctrl+z removes it, and that a second
+  pointer voiding the stroke leaves none. The ink assertion compares against the
+  background colour rather than a brightness threshold, because the default ink
+  `#1a1a1a` is only six levels above the `#14141a` background.
+- **No golden-image, fuzz, or canvas raster harness exists yet.** The rasterizer
+  is asserted through its call pattern (state per run, one fill per stroke) and
+  its draw plan; pixel goldens start with M2-10's pen presets, and fuzz with M4's
+  parser.
 
 ## Glossary
 

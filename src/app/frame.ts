@@ -11,15 +11,24 @@
  * frames).
  */
 
-import { idealLod, type FrameScheduler, type Renderer } from '../render/index.ts';
+import {
+  clearOverlay,
+  drawOverlayStroke,
+  idealLod,
+  type FrameScheduler,
+  type Renderer,
+} from '../render/index.ts';
 import { detectRefreshRate, frameBudgetMs } from '../perf/index.ts';
 import type { PerfHud } from '../perf/hud.ts';
-import type { AppState } from './main.ts';
+import type { AppState } from './app-boot.ts';
+import type { DrawingSession } from './drawing.ts';
 
 /** Frames sampled at boot to measure the display cadence (plan §2.2). */
 const REFRESH_SAMPLE_FRAMES = 30;
 /** Budget assumed until the refresh rate is measured. */
 const DEFAULT_BUDGET_MS = 1000 / 60;
+/** Main-thread milliseconds per frame the dirty-tile rasterizer may use. */
+const DIRTY_RASTER_BUDGET_MS = 4;
 
 export interface FrameBodyOptions {
   readonly state: AppState;
@@ -30,6 +39,10 @@ export interface FrameBodyOptions {
   readonly scheduler: FrameScheduler;
   /** Rasterizes any visible tile that is not resident yet. */
   readonly ensureVisibleTiles: () => void;
+  /** The drawing session, when the pen is mounted. */
+  readonly drawing?: DrawingSession;
+  /** The overlay canvas context, required together with `drawing`. */
+  readonly overlayCtx?: CanvasRenderingContext2D;
 }
 
 /** The sample accumulator plus the measured rate, kept out of the closure body. */
@@ -54,8 +67,17 @@ export function createFrameBody(options: FrameBodyOptions): (timestampMs: number
       scheduler.requestFrame();
     }
 
+    // Order matters (plan §5.5): dirty tiles first (edited ink takes precedence
+    // over newly revealed ones), then any newly revealed tiles, then composite,
+    // then the overlay. A tile produced this frame is composited this frame.
+    const dirtyDrained = drainDirty(options, timestampMs);
+    if (dirtyDrained > 0 || (options.drawing?.pendingTileCount() ?? 0) > 0) {
+      // More dirty tiles remain; ask for the next frame rather than stalling.
+      scheduler.requestFrame();
+    }
     ensureVisibleTiles();
     renderer.render(sceneCtx, state.camera);
+    drawOverlay(options);
 
     const stats = scheduler.stats();
     const cacheStats = cache.stats();
@@ -81,6 +103,48 @@ export function createFrameBody(options: FrameBodyOptions): (timestampMs: number
       isFinalFrame,
     );
   };
+}
+
+/**
+ * Rasterizes dirty tiles up to the frame budget.
+ *
+ * The deadline is derived from `timestampMs`, which the browser supplies as the
+ * frame's start time. `performance.now()` would be a second clock and drift from
+ * it across a frame boundary.
+ *
+ * @returns The number of tiles rasterized.
+ */
+function drainDirty(options: FrameBodyOptions, timestampMs: number): number {
+  const drawing = options.drawing;
+  if (drawing === undefined) {
+    return 0;
+  }
+  const deadline = timestampMs + DIRTY_RASTER_BUDGET_MS;
+  const drained = drawing.drainDirtyTiles(deadline, timestampMs);
+  if (drained > 0) {
+    // New tile content landed this frame; composite it.
+    options.scheduler.requestFrame();
+  }
+  return drained;
+}
+
+/**
+ * Draws the in-progress stroke on the overlay, or clears it.
+ *
+ * The overlay is redrawn only when a stroke is in progress; otherwise it is
+ * cleared, which is a no-op cost but keeps a cancelled stroke from lingering
+ * (plan §4.2 invariant 3: the overlay never forces tile work).
+ */
+function drawOverlay(options: FrameBodyOptions): void {
+  const { drawing, overlayCtx, state } = options;
+  if (drawing === undefined || overlayCtx === undefined) {
+    return;
+  }
+  if (drawing.isDrawing()) {
+    drawOverlayStroke(overlayCtx, state.camera, drawing.previewPoints(), drawing.activeStyle());
+    return;
+  }
+  clearOverlay(overlayCtx, state.camera);
 }
 
 /**

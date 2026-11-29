@@ -1,0 +1,86 @@
+/**
+ * Scene geometry → a tile-local fillable polygon (plan §5.1, §5.4; M2-8).
+ *
+ * The rasterizer's job per object is: cull, then transform, then hand the canvas
+ * one path. This module owns the first two, which are pure, and leaves the third
+ * to `scene-rasterizer.ts`. Splitting them is what lets the culling rule and the
+ * tile-local precision rule be tested in `node` with no DOM.
+ *
+ * Two rules from the plan are load-bearing here:
+ *
+ * - **Cull before drawing** (invariant 7). A tile at lod 0 covers 512 world
+ *   units; a document spans ±1e6. Without the bbox test every tile would trace
+ *   every stroke in the document.
+ * - **Rasterize in tile-local coordinates** (plan §5.1). Geometry is stored as
+ *   `Float32Array`, whose quantum at (1e6, 1e6) is about 0.06 world units. At
+ *   256× that is 16 device pixels of quantisation if the world coordinate
+ *   reaches the path. Subtracting the tile origin first keeps the numbers small
+ *   enough that float64 path arithmetic stays sub-pixel accurate.
+ *
+ * The outline itself is rebuilt rather than cached. Plan §7.1 asks for a cache
+ * keyed by `(objectId, styleRevision)`; that is a measured optimization with a
+ * real memory cost, and there is no measurement yet to justify it. Rebuilding
+ * per tile is O(points) and is what the 4 ms raster budget is checked against.
+ */
+
+import { buildOutline } from '../scene/index.ts';
+import type { PenStroke } from '../scene/index.ts';
+import type { TileKey } from './tile-key.ts';
+import { tileWorldRect } from './tile-key.ts';
+import { worldRectIntersects } from '../shared/index.ts';
+
+/**
+ * Reports whether a stroke could paint any pixel in a tile.
+ *
+ * The test is on the stroke's bbox, which is outline-derived (see
+ * `pen/stroke.ts`), so it covers the ink and not merely the centreline.
+ * Touching counts as intersecting, matching `worldRectIntersects`: a stroke
+ * ending exactly on a tile edge must be drawn into the neighbouring tile, or a
+ * seam appears along the edge.
+ *
+ * @param stroke - The stroke to test.
+ * @param tile - The tile being rasterized.
+ * @returns True when the stroke may affect the tile.
+ */
+export function cullToTile(stroke: PenStroke, tile: TileKey): boolean {
+  return worldRectIntersects(stroke.bbox, tileWorldRect(tile));
+}
+
+/**
+ * Builds a stroke's outline polygon in tile-local world units.
+ *
+ * The result is a flat `[x0, y0, …]` closed polygon suitable for `moveTo`/`lineTo`
+ * followed by a single nonzero-winding `fill()` — the plan's answer to
+ * self-intersection (§7.1).
+ *
+ * @param stroke - The stroke to trace.
+ * @param widthWorld - Stroke width in world units, from the style table.
+ * @param tile - The tile being rasterized; its origin is subtracted.
+ * @returns The polygon in tile-local units, or an empty array when the geometry
+ *   has no direction.
+ * @throws RangeError when the width is not positive or the geometry is malformed.
+ */
+export function outlineInTileSpace(stroke: PenStroke, widthWorld: number, tile: TileKey): number[] {
+  const { xs, ys, pressure } = stroke.geometry;
+  const points: number[] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    points.push(xs[index] ?? 0, ys[index] ?? 0);
+  }
+  const outline = buildOutline({
+    points,
+    widthWorld,
+    ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
+  });
+  if (outline.length === 0) {
+    return outline;
+  }
+  const origin = tileWorldRect(tile);
+  const local: number[] = [];
+  for (let index = 0; index < outline.length; index += 2) {
+    local.push(
+      (outline[index] ?? 0) - origin.minXWorld,
+      (outline[index + 1] ?? 0) - origin.minYWorld,
+    );
+  }
+  return local;
+}

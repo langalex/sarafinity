@@ -29,7 +29,9 @@ export type KeyCommand =
   | { readonly kind: 'none' }
   | { readonly kind: 'pan'; readonly deltaXPx: number; readonly deltaYPx: number }
   | { readonly kind: 'zoomStep'; readonly direction: 'in' | 'out' }
-  | { readonly kind: 'fitToContent' };
+  | { readonly kind: 'fitToContent' }
+  | { readonly kind: 'undo' }
+  | { readonly kind: 'redo' };
 
 const NO_COMMAND: KeyCommand = { kind: 'none' };
 
@@ -43,11 +45,20 @@ const NO_COMMAND: KeyCommand = { kind: 'none' };
  * @returns The command; `none` when the key is not a camera control.
  */
 export function keyToCommand(key: string, coarse: boolean, browserShortcut = false): KeyCommand {
-  // ctrl/meta means the user is invoking a browser shortcut. Only arrow keys are
-  // safe to claim in that case, because ctrl+arrow does not zoom or navigate on
-  // iPadOS or macOS.
-  if (browserShortcut && !key.startsWith('Arrow')) {
-    return NO_COMMAND;
+  // ctrl/meta means the user may be invoking a browser shortcut. Undo/redo are
+  // the exception: ctrl/cmd+z is the universal editing convention and the canvas
+  // must claim it, so it is checked before the browser-shortcut guard below.
+  if (browserShortcut) {
+    const edit = EDIT_COMMANDS[key];
+    if (edit !== undefined) {
+      // `ctrl+shift+z` is the other common redo spelling.
+      return edit === 'redo' || coarse ? { kind: 'redo' } : { kind: 'undo' };
+    }
+    // Any other ctrl/meta combination belongs to the browser. Only arrow keys are
+    // safe to claim, because ctrl+arrow does not zoom or navigate on iPadOS or macOS.
+    if (!key.startsWith('Arrow')) {
+      return NO_COMMAND;
+    }
   }
   const step = coarse ? PAN_STEP_PX * COARSE_FACTOR : PAN_STEP_PX;
   const pan = PAN_COMMANDS[key];
@@ -63,6 +74,19 @@ export function keyToCommand(key: string, coarse: boolean, browserShortcut = fal
   }
   return NO_COMMAND;
 }
+
+/**
+ * Editing commands reached through a ctrl/meta combination.
+ *
+ * A table rather than branching so `keyToCommand` stays inside the AGENTS.md §6
+ * complexity limit as more shortcuts land (tool switching, save).
+ */
+const EDIT_COMMANDS: Readonly<Record<string, 'undo' | 'redo'>> = {
+  z: 'undo',
+  Z: 'undo',
+  y: 'redo',
+  Y: 'redo',
+};
 
 /** Pan direction per arrow key, before the step size is applied. */
 const PAN_COMMANDS: Readonly<Record<string, { readonly x: number; readonly y: number }>> = {
@@ -110,9 +134,10 @@ export class KeyboardInput {
         camera.zoom * factor,
       );
     }
-    // `fitToContent` needs a content rect, which the camera does not carry;
-    // the caller supplies it. Returning null here keeps this module free of a
-    // scene dependency the input layer must not have (AGENTS.md §7).
+    // `fitToContent` needs a content rect, which the camera does not carry, and
+    // undo/redo mutate the scene, which this module must not import (AGENTS.md
+    // §7). All three are handled by the caller via `ToolSink`, so this returns
+    // null: "nothing changed in the camera".
     return null;
   }
 }

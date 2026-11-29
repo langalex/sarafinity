@@ -11,9 +11,13 @@ import type { CameraState } from '../camera/transform.ts';
 import { panByScreen, zoomToCursor } from '../camera/ops.ts';
 import { GestureRecognizer } from './gestures.ts';
 import { wheelToCameraCommand } from './wheel.ts';
-import { toPointerSample, toWheelInput } from './samples.ts';
+import { toPointerSample, toToolSample, toWheelInput } from './samples.ts';
 import { applyGestureUpdate } from './apply.ts';
 import { KeyboardInput, keyToCommand } from './keyboard.ts';
+import type { ToolInputRouter } from './tool-input.ts';
+
+/** Which pointer event phase is being routed. */
+type PointerPhase = 'down' | 'move' | 'up';
 
 export interface InputHost {
   /** Current camera; read once per event, never cached across events. */
@@ -22,6 +26,30 @@ export interface InputHost {
   setCamera(next: CameraState): void;
   /** Asks for a frame. Must be idempotent (plan §4.2 invariant 2). */
   requestFrame(): void;
+}
+
+/**
+ * The optional tool sink.
+ *
+ * Absent when no drawing tool is active (M1's bench and the diagnostic renderer
+ * modes), in which case every pointer belongs to the camera. Present when the
+ * pen is mounted: the router then decides which pointer feeds ink and which
+ * feeds the camera (plan §8.2).
+ */
+export interface ToolSink {
+  readonly router: ToolInputRouter;
+  /**
+   * Reverses the most recent edit.
+   *
+   * The scene lives above this layer (AGENTS.md §7 forbids `input` importing
+   * `scene` state), so undo is a callback rather than a direct call. Absent when
+   * no drawing tool is mounted.
+   *
+   * @returns True when an edit was reversed.
+   */
+  readonly undo?: () => boolean;
+  /** Re-applies the most recently undone edit. @returns True when one existed. */
+  readonly redo?: () => boolean;
 }
 
 export interface InputHandle {
@@ -34,10 +62,11 @@ export interface InputHandle {
  *
  * @param target - The element covering the canvas (receives pointer events).
  * @param host - Camera access plus the frame wake.
+ * @param tools - The drawing-tool router, when a tool is active.
  * @returns A handle whose `dispose` removes all listeners.
  */
-export function attachInput(target: HTMLElement, host: InputHost): InputHandle {
-  const listeners = createListeners(target, host);
+export function attachInput(target: HTMLElement, host: InputHost, tools?: ToolSink): InputHandle {
+  const listeners = createListeners(target, host, tools);
   target.addEventListener('pointerdown', listeners.pointerDown);
   target.addEventListener('pointermove', listeners.pointerMove);
   target.addEventListener('pointerup', listeners.pointerUp);
@@ -62,6 +91,93 @@ export function attachInput(target: HTMLElement, host: InputHost): InputHandle {
   };
 }
 
+/**
+ * Captures a pointer, tolerating the case where the browser refuses.
+ *
+ * `setPointerCapture` throws `NotFoundError` when the pointer is no longer
+ * active — a fast tap can be released before the handler runs, and a synthetic
+ * event has no active pointer at all. Capture only keeps events coming while the
+ * pointer leaves the element; the gesture works without it, so a refusal is a
+ * degraded case rather than an error and must not abort the handler. Aborting
+ * mid-handler is exactly how a palm landing fails to cancel the stroke in
+ * progress, which is the bug this guard prevents.
+ *
+ * @param target - The element to capture on.
+ * @param pointerId - The pointer to capture.
+ */
+function capturePointer(target: HTMLElement, pointerId: number): void {
+  if (target.hasPointerCapture(pointerId)) {
+    return;
+  }
+  try {
+    target.setPointerCapture(pointerId);
+  } catch (error) {
+    // Deliberately swallowed *with a stated reason* rather than silently: the
+    // only failure mode is an inactive pointer, which needs no recovery. The
+    // error is surfaced through the DOM's own `pointercancel`, which the router
+    // treats as a lost gesture.
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Builds the pointer router: tool first, then the gesture recognizer.
+ *
+ * The tool reports whether the recognizer should also see the event: a pen
+ * stroke must not pan the camera, and a pinch must not draw. When no tool is
+ * mounted the camera owns every pointer, which is M1's behaviour.
+ *
+ * The coalesced batch is read only for a move, and only when a tool is mounted —
+ * on a down/up the event's own position is the one that matters, and reading a
+ * batch on every event would allocate for nothing (plan §4.2 invariant 6).
+ *
+ * Extracted from `createListeners` to keep that function inside the AGENTS.md §6
+ * size limit; the arbitration rule is worth its own name regardless.
+ */
+function createPointerRouter(
+  target: HTMLElement,
+  host: InputHost,
+  gestures: GestureRecognizer,
+  tools: ToolSink | undefined,
+): (event: PointerEvent, phase: PointerPhase) => void {
+  return (event: PointerEvent, phase: PointerPhase): void => {
+    if (phase === 'down') {
+      capturePointer(target, event.pointerId);
+    }
+    // The recognizer sees **every** pointer event, even one the tool consumes.
+    // Feeding it selectively is what leaks a phantom pointer: a palm's `down`
+    // forwarded but its `up` swallowed leaves the pinch state holding a pointer
+    // that never lifts, so the recognizer never reports zero and the tool is
+    // never re-armed. The tool therefore vetoes *applying the camera update*,
+    // not *tracking the pointer*.
+    const update = gestures.apply(toPointerSample(event, phase !== 'up'));
+    const router = tools?.router;
+    const toolConsumed = router !== undefined && routeToTool(router, event, phase);
+    if (!toolConsumed) {
+      applyGestureUpdate(update, host);
+    }
+    if (gestures.pointerCount() === 0) {
+      // Every pointer has lifted; re-arm the tool so one palm cannot disable ink
+      // for the rest of the session (plan §8.2).
+      router?.releaseAll();
+    }
+  };
+}
+
+/** Forwards one pointer phase to the tool; true when the tool consumed it. */
+function routeToTool(router: ToolInputRouter, event: PointerEvent, phase: PointerPhase): boolean {
+  const sample = toToolSample(event, phase !== 'up', phase === 'move');
+  if (phase === 'down') {
+    return !router.pointerDown(sample);
+  }
+  if (phase === 'move') {
+    return !router.pointerMove(sample);
+  }
+  return !router.pointerUp(sample);
+}
+
 /** The listener set, built once so add and remove use identical references. */
 interface ListenerSet {
   readonly pointerDown: (event: PointerEvent) => void;
@@ -73,15 +189,10 @@ interface ListenerSet {
 }
 
 /** Builds the handlers, closing over one recognizer. */
-function createListeners(target: HTMLElement, host: InputHost): ListenerSet {
+function createListeners(target: HTMLElement, host: InputHost, tools?: ToolSink): ListenerSet {
   const gestures = new GestureRecognizer();
 
-  const onPointer = (event: PointerEvent, isDown: boolean): void => {
-    if (isDown) {
-      target.setPointerCapture(event.pointerId);
-    }
-    applyGestureUpdate(gestures.apply(toPointerSample(event, isDown)), host);
-  };
+  const routePointer = createPointerRouter(target, host, gestures, tools);
 
   const onWheel = (event: WheelEvent): void => {
     // The page must not scroll behind the canvas.
@@ -101,22 +212,23 @@ function createListeners(target: HTMLElement, host: InputHost): ListenerSet {
 
   return {
     pointerDown: (event) => {
-      onPointer(event, true);
+      routePointer(event, 'down');
     },
     pointerMove: (event) => {
-      onPointer(event, true);
+      routePointer(event, 'move');
     },
     pointerUp: (event) => {
-      onPointer(event, false);
+      routePointer(event, 'up');
     },
     pointerCancel: (event) => {
+      tools?.router.pointerCancel();
       gestures.cancel('pointercancel');
       if (target.hasPointerCapture(event.pointerId)) {
         target.releasePointerCapture(event.pointerId);
       }
     },
     wheel: onWheel,
-    keydown: createKeyHandler(host),
+    keydown: createKeyHandler(host, tools),
   };
 }
 
@@ -126,7 +238,10 @@ function createListeners(target: HTMLElement, host: InputHost): ListenerSet {
  * Split out because the listener set is already at the function-size limit, and
  * because keyboard semantics deserve their own place to be read.
  */
-function createKeyHandler(host: InputHost): (event: KeyboardEvent) => void {
+function createKeyHandler(
+  host: InputHost,
+  tools: ToolSink | undefined,
+): (event: KeyboardEvent) => void {
   const keyboard = new KeyboardInput();
   return (event: KeyboardEvent): void => {
     const command = keyToCommand(event.key, event.shiftKey, event.ctrlKey || event.metaKey);
@@ -135,6 +250,13 @@ function createKeyHandler(host: InputHost): (event: KeyboardEvent) => void {
     }
     // Claim the key so the page does not scroll under the canvas.
     event.preventDefault();
+    if (command.kind === 'undo' || command.kind === 'redo') {
+      const changed = command.kind === 'undo' ? tools?.undo?.() : tools?.redo?.();
+      if (changed === true) {
+        host.requestFrame();
+      }
+      return;
+    }
     const next = keyboard.apply(command, host.camera());
     if (next === null) {
       // `fitToContent` needs a content rect this layer does not own; it is a
