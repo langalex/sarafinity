@@ -864,16 +864,16 @@ Goal: de-risk the assumptions that can invalidate the architecture. No polish; t
 
 Goal: buttery pan/zoom over an empty canvas, then over a synthetic document. No drawing tools yet.
 
-- [ ] M1-1 Camera: center/zoom state, screen↔world transforms, clamping (A5), zoom-to-cursor, fit-to-content; unit tests including a 1e6-coordinate precision test.
-- [ ] M1-2 Single rAF scheduler with `RequestFrame()` wake discipline; stop when idle; frame budget from refresh rate; HUD (frame times p50/p95, tile stats).
-- [ ] M1-3 Touch gestures: one-finger pan (Hand tool), two-finger pan/pinch with focal anchoring, inertia, cancellation; pointer capture; `touch-action:none`.
-- [ ] M1-4 Mouse/trackpad: wheel pan, ctrl+wheel zoom, space-drag, keyboard.
-- [ ] M1-5 Tile math: world-aligned keys, LOD selection, visible-tile enumeration, ancestor/descendant fallback, overscan.
-- [ ] M1-6 Tile cache: LRU with byte budget, `ImageBitmap` lifecycle (`close()`), stats; placeholder tile rendering (checker/blank) for missing tiles.
-- [ ] M1-7 Compositor: draw tiles with one transform; integer-snapped blits to avoid shimmer at boundaries; verify no seams (golden test with a checkerboard).
-- [ ] M1-8 Renderer interface + a `NullRenderer` and `DebugTileRenderer` (draws tile borders + LOD labels) to validate LOD/culling visually.
-- [ ] M1-9 Synthetic document generator + a “bench mode” page that loads N random strokes without the file format.
-- [ ] M1-10 Device pass: pan/zoom budgets with 10k strokes visible; tune overscan/LOD bias.
+- [x] M1-1 Camera: center/zoom state, screen↔world transforms, clamping (A5), zoom-to-cursor, fit-to-content; unit tests including a 1e6-coordinate precision test. *(fit-to-content is implemented and tested but not wired to a UI action; fitting a whole document at boot renders sub-pixel strokes.)*
+- [x] M1-2 Single rAF scheduler with `RequestFrame()` wake discipline; stop when idle; frame budget from refresh rate; HUD (frame times p50/p95, tile stats). *Idle-stop asserted in `tests/e2e/idle.spec.ts` against real rAF.*
+- [~] M1-3 Touch gestures: one-finger pan (Hand tool), two-finger pan/pinch with focal anchoring, cancellation; pointer capture; `touch-action:none`. **Inertia is not implemented.** Pinch and cancellation are unit-tested; nothing has run on hardware.
+- [~] M1-4 Mouse/trackpad: wheel pan, ctrl+wheel zoom, keyboard. **Space-drag is not implemented.** Wheel, ctrl+wheel and keyboard (arrows, `+`/`-`, `0`) are done and covered by unit + e2e tests.
+- [~] M1-5 Tile math: world-aligned keys, LOD selection, visible-tile enumeration, ancestor/descendant fallback, overscan. **Descendant fallback is not implemented** (only nearest ancestor). Keys, LOD, enumeration and ancestor chain are unit-tested.
+- [~] M1-6 Tile cache: LRU with byte budget, `ImageBitmap` lifecycle (`close()`), stats; placeholder tile rendering (checker/blank) for missing tiles. **No placeholder tile rendering** — missing tiles draw the background or an ancestor. Cache and close-on-evict are unit-tested.
+- [~] M1-7 Compositor: draw tiles with one transform; integer-snapped blits to avoid shimmer at boundaries; verify no seams (golden test with a checkerboard). **The golden checkerboard seam test does not exist**; the snapping rule is unit-tested through `projectBlitRect`.
+- [x] M1-8 Renderer interface + a `NullRenderer` and `DebugTileRenderer` (draws tile borders + LOD labels) to validate LOD/culling visually. *Plus `TileRenderer`, the production path.*
+- [x] M1-9 Synthetic document generator + a “bench mode” page that loads N random strokes without the file format. *The app boots into the bench document; `?hud=1`, `?renderer=debug`, `?renderer=none`.*
+- [ ] M1-10 Device pass: pan/zoom budgets with 10k strokes visible; tune overscan/LOD bias. **Not done — needs both reference iPads, and M0-9 is open, so there is no trusted baseline to compare against.**
 
 **Exit:** 120 Hz iPad holds ≤8.3 ms p95 pan/zoom with 10k cached-stroke objects; no blank tiles visible while panning; idle CPU ~0.
 
