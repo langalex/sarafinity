@@ -58,4 +58,5 @@ export {
   type TileContext,
 } from './scene-rasterizer.ts';
 export { clearOverlay, drawOverlayStroke, type OverlayContext } from './overlay-stroke.ts';
+export { drawEraserCursor, type CursorContext, type CursorDisc } from './overlay-cursor.ts';
 export { TileRenderer, type TileRendererOptions } from './tile-renderer.ts';

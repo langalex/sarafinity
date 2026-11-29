@@ -9,3 +9,5 @@
 
 export { PenTool, type PenSample, type PenToolOptions } from './pen-tool.ts';
 export { ToolSession, type CommitResult, type ToolSessionOptions } from './tool-session.ts';
+export { EraserTool, type EraserToolOptions, type WorldPoint } from './eraser-tool.ts';
+export { toolForShortcut, type ToolKind } from './tool-mode.ts';

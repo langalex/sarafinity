@@ -138,4 +138,25 @@ export class StyleTable {
   size(): number {
     return this.specs.length;
   }
+
+  /**
+   * The widest `widthWorld` in the table, or `0` when it is empty.
+   *
+   * The eraser's candidate query needs an upper bound on how far ink can extend
+   * from a stroke's centreline (plan §7.3): the bbox pass must be a superset of
+   * every stroke the exact distance test could accept, or the eraser misses
+   * strokes intermittently. Pressure only narrows a stroke, so the table's
+   * maximum base width is a sound bound.
+   *
+   * @returns The maximum width in world units, or `0` for an empty table.
+   */
+  maxWidthWorld(): number {
+    let max = 0;
+    for (const spec of this.specs) {
+      if (spec.widthWorld > max) {
+        max = spec.widthWorld;
+      }
+    }
+    return max;
+  }
 }

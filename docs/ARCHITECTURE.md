@@ -14,12 +14,14 @@ single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
 bench, and:
 
 - **`src/scene/`** — object types, `SceneStore`, ops with inverses, a bounded
-  undo stack, an rbush-backed spatial index, a deduplicated style table, and the
-  pen pipeline (smoothing → resampling → outline → bbox).
+  undo stack, an rbush-backed spatial index, a deduplicated style table, the pen
+  pipeline (smoothing → resampling → outline → bbox), and the exact hit test the
+  eraser uses.
 - **`src/tools/`** — `PenTool` collects samples into a stroke; `ToolSession` is
-  the commit path (add → inverse op → dirty tiles).
+  the commit path (add → inverse op → dirty tiles); `EraserTool` is the
+  whole-stroke erase path (query → exact hit test → remove → inverse op).
 - **`src/render/`** additions — the scene rasterizer, tile draw plans, overlay
-  stroke rendering, and dirty-tile invalidation.
+  stroke rendering, the eraser cursor, and dirty-tile invalidation.
 - **ADR 0003** — rbush and fast-check were added, verified, and recorded.
 - **ADR 0004** — dirty-tile invalidation: eager at the commit-time LOD and its
   cached ancestors, lazy elsewhere.
@@ -27,10 +29,12 @@ bench, and:
 **What draws today:** the default app is the pen on an empty canvas. A pointer
 drag commits a stroke, which invalidates its tiles and rasterizes into the shared
 tile cache; pan and zoom, ctrl+wheel, keyboard pan/zoom, and ctrl+z/y undo/redo
-work. `?mode=bench` keeps the M1 synthetic-document bench for measuring
-composite cost. What is **not** built: eraser (M2-9), pen presets (M2-10), the
-palette and tool settings UI (M2-11…M2-14), and persistence (M4). A tap commits
-nothing — the dot's appearance is an open product question, not an oversight.
+work. `p` and `e` switch between the pen and the whole-stroke eraser, which
+removes any stroke its probe touches and is undoable like a commit. `?mode=bench`
+keeps the M1 synthetic-document bench for measuring composite cost. What is
+**not** built: pen presets (M2-10), the palette and tool settings UI
+(M2-11…M2-14), and persistence (M4). A tap commits nothing — the dot's
+appearance is an open product question, not an oversight.
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
 measurement artifacts and could not be trusted. M1 and M2 proceed on the
@@ -119,6 +123,7 @@ path while the ops stay individually testable.
 | `tile-draw-plan.ts` | pure paint list: z-order, style batching, missing-style report |
 | `scene-rasterizer.ts` | the `Path2D` adapter that fills a draw plan into a tile |
 | `overlay-stroke.ts` | the in-progress stroke on the overlay canvas |
+| `overlay-cursor.ts` | the eraser's radius ring, sized by its true world radius |
 
 Load-bearing rules:
 
@@ -165,6 +170,12 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
 - **The overlay is CSS pixels with `dpr` applied once** by `setTransform`, the same
   rule as the compositor. The preview is a simple vector polyline, not the
   committed outline: it is redrawn every frame and must stay cheap.
+- **The eraser cursor is a ring at the probe's real world radius**, so it shrinks
+  and grows with zoom and tells the truth about how much ink one touch removes.
+  Its over-ink state thickens the ring as well as recolouring it, because
+  selection and state must never be signalled by colour alone (AGENTS.md §15).
+  The pointer sets its position through the session; the frame body draws it, so
+  input still never touches a canvas.
 
 ### `src/render/scheduler.ts` — one loop, idle when nothing is dirty
 
@@ -222,6 +233,8 @@ camera; `attach.ts` wires listeners.
 |---|---|
 | `pen-tool.ts` | collect samples; reject non-finite input; build a `PenStroke` on lift |
 | `tool-session.ts` | the commit path: add to store, push the inverse op, report dirty tiles |
+| `eraser-tool.ts` | the erase path: index query → exact hit test → remove → inverse op |
+| `tool-mode.ts` | the active-tool union and its keyboard shortcuts (`p`, `e`) |
 
 - **A tap commits nothing.** A one-sample dot's appearance is an open product
   question; refusing is honest, inventing one silently is not.
@@ -234,6 +247,14 @@ camera; `attach.ts` wires listeners.
 - **The commit is atomic** (add + inverse op), and the dirty tiles are derived
   from the stroke's own bbox at the camera's current ideal LOD — the caller
   cannot commit ink and forget to invalidate it.
+- **The eraser is stateless between samples** and erases through the same
+  `apply` + `push` pair, so an erase is one undo entry per removed stroke and a
+  drag over already-erased ink costs one query and no history. Every coalesced
+  sample of a fast drag is its own probe, so the eraser cannot skip over a stroke
+  between frames.
+- **Switching tools cancels the stroke in progress**, because that gesture
+  belongs to the tool that started it; committing it as the new tool would be a
+  surprise, and the eraser would otherwise inherit half a pen stroke.
 
 ### `src/perf/` — instrumentation
 
@@ -264,8 +285,14 @@ a tool router for input and a `DrawingSession` for the frame body. Its rules:
 - **A commit also invalidates cached ancestors.** While the ideal tile rasterizes
   the compositor falls back to a coarse ancestor, so a stale ancestor is visible
   content, not merely a wasted cache entry.
-- **Undo and redo dirty the tiles their object occupied.** `store.takeDirty()` is
-  read *before* the mutation, because undo is just another edit.
+- **Undo and redo dirty the tiles their object occupied.** The store's dirty rect
+  is *discarded before* the mutation and read *after* it: the rect accumulates
+  across edits until a frame consumes it, so reading before would invalidate the
+  previous edit's tiles and leave the tile that actually changed stale. This was
+  a real bug — two undos without an intervening frame re-rasterized the wrong
+  region — caught by `drawing-undo-invalidation.test.ts`.
+- **An erase is invalidated the same way a commit is**: the removed strokes' bbox
+  at the ideal LOD plus its cached ancestors (ADR 0004).
 
 The **pan filler** rasterizes visible tiles that are not resident: a revealed tile
 has never been drawn, so it is not dirty, it is simply absent. Dirty tiles are
@@ -302,6 +329,7 @@ and nothing in the scene reaches toward rendering, UI, or persistence.
 | `pen/resample.ts` | uniform arc-length resampling |
 | `pen/outline.ts` | variable-width closed outline polygon |
 | `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke` |
+| `hit-test.ts` | exact probe-vs-ink distance test, plus the query rect that feeds it |
 
 Load-bearing rules:
 
@@ -332,6 +360,15 @@ Load-bearing rules:
 - **The stroke bbox comes from the outline**, so it covers the ink rather than
   the centreline, and it is derived from the float32-rounded geometry so the
   stored points cannot fall outside the stored bbox.
+- **Hit testing is a second pass, not a bbox test.** A diagonal stroke's bbox
+  holds a large empty triangle, so erasing on a bbox hit would delete ink the
+  user never touched. `hitTestStroke` measures the distance from the probe to the
+  nearest point of each centreline segment and compares it against
+  `eraserRadius + halfWidth`, where the half-width is the pressure-tapered width
+  interpolated along the segment. Touching counts as a hit, matching the rect
+  rule. The candidate query (`probeQueryRect`) is a superset — the probe disc
+  grown by the style table's maximum half-width — because a tighter rect would
+  drop strokes the exact test accepts.
 
 ## Dependency direction
 
@@ -350,9 +387,11 @@ No cycles. Cross-module imports go through each module's `index.ts`.
 
 Two directions are worth naming because they are one step away from a cycle:
 
-- **`input → tools` is a type-only import.** The router's host is an interface
-  whose methods the app supplies, so `input` never constructs a tool; without
-  that, `tools` calling back into `input` would close a cycle.
+- **`input → tools` is a type-and-data import, never a construction.** The router's
+  host is an interface whose methods the app supplies, so `input` never creates a
+  tool and never reads scene state; the one concrete value it imports is the
+  pure `toolForShortcut` table, which is data. Without that split, `tools` calling
+  back into `input` would close a cycle.
 - **`render → scene` is types plus the pure pen outline.** The rasterizer rebuilds
   a stroke's outline, which is scene's geometry function; it reads scene *data*
   but `scene` never imports `render`. The outline builder is pure, so this is a
@@ -360,13 +399,14 @@ Two directions are worth naming because they are one step away from a cycle:
 
 ## Testing today
 
-- **Unit** (`vite-plus/test`, `node` env, no DOM): 429 tests across camera,
+- **Unit** (`vite-plus/test`, `node` env, no DOM): 478 tests across camera,
   shared geometry and PRNG, tile keys, LOD, and dirty-tile invalidation, the tile
   cache (including bitmap-close-on-evict and LRU order), the scheduler (driven by
   a fake frame host — no timers), the compositor, the scene rasterizer's call
-  pattern, the overlay projection, gestures, wheel handling, tool routing, the
-  pen tool, the commit session, the synthetic generator, and the whole `scene`
-  module.
+  pattern, the overlay projection and eraser cursor, gestures, wheel handling,
+  tool routing, tool selection, the pen tool, the exact hit test, the eraser, the
+  commit session, undo/redo invalidation, the synthetic generator, and the whole
+  `scene` module.
 - **Property** (`fast-check`): store/index consistency under arbitrary
   add/remove sequences and arbitrary query rects; outline containment; the
   rasterizer never producing a non-finite coordinate. These guard invariants
@@ -379,10 +419,11 @@ Two directions are worth naming because they are one step away from a cycle:
   checked by `vp check`.
 - **e2e** (Playwright, Chromium): boot and canvas sizing, HUD toggle, drag and
   ctrl+wheel without console errors, the idle-loop assertions, and — for
-  drawing — that a drag leaves ink, that ctrl+z removes it, and that a second
-  pointer voiding the stroke leaves none. The ink assertion compares against the
-  background colour rather than a brightness threshold, because the default ink
-  `#1a1a1a` is only six levels above the `#14141a` background.
+  drawing — that a drag leaves ink, that ctrl+z removes it, that a second
+  pointer voiding the stroke leaves none, and that the eraser removes ink, is
+  undoable, and shows its cursor only while selected. The ink assertion compares
+  against the background colour rather than a brightness threshold, because the
+  default ink `#1a1a1a` is only six levels above the `#14141a` background.
 - **No golden-image, fuzz, or canvas raster harness exists yet.** The rasterizer
   is asserted through its call pattern (state per run, one fill per stroke) and
   its draw plan; pixel goldens start with M2-10's pen presets, and fuzz with M4's
@@ -406,3 +447,5 @@ Two directions are worth naming because they are one step away from a cycle:
 | **Outline** | The closed polygon traced from a stroke's centreline and width; what `fill()` paints. |
 | **Inverse op** | The op that undoes another; `SceneStore.apply` returns it. |
 | **Overscan** | Whole tile rings rendered beyond the viewport so panning reveals no blanks. |
+| **Probe** | The eraser's world-space disc: a centre and a radius. |
+| **Hit test** | The exact pass after a bbox query: distance from a probe to a stroke's centreline vs. its tapered half-width. |

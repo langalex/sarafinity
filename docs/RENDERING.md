@@ -1,6 +1,7 @@
 # Rendering
 
-The tile/LOD pipeline as implemented in M1. The normative product intent is plan
+The tile/LOD pipeline as implemented through M2 (tiles, LOD, cache, compositing,
+scene rasterization, invalidation, overlay). The normative product intent is plan
 §5; this document describes the code.
 
 ## The pipeline, one frame
@@ -11,9 +12,11 @@ scheduler.requestFrame()            any subsystem, idempotent
         ▼
 frame body (src/app/frame.ts)
   1. sample refresh rate while booting (30 frames)
-  2. ensureVisibleTiles()          budgeted raster fill
-  3. renderer.render(ctx, camera)  composite cached tiles
-  4. hud.update(...)               throttled to ~4 Hz
+  2. drainDirtyTiles()             edited ink first, budgeted
+  3. ensureVisibleTiles()          newly revealed tiles, budgeted raster fill
+  4. renderer.render(ctx, camera)  composite cached tiles
+  5. drawOverlay()                 in-progress stroke or eraser cursor
+  6. hud.update(...)               throttled to ~4 Hz
         │
         ▼
 idle: no further frame unless something calls requestFrame()
@@ -83,11 +86,11 @@ meantime.
 This is not an optimization, it is a correctness requirement. An unbudgeted cold
 fill measured 1.2 s for 64 tiles in Chromium — roughly 150 dropped frames.
 
-## Scene geometry (M2, not yet in the frame path)
+## Scene geometry (M2, in the frame path)
 
-The pen pipeline in `src/scene/pen/` produces the polygon a future rasterizer will
-fill. It is **not wired into the frame loop yet** — the app still rasterizes the
-synthetic bench document. The shape of the work:
+The pen pipeline in `src/scene/pen/` produces the polygon the scene rasterizer
+fills. It is wired into the frame loop: the default app rasterizes scene objects,
+and the synthetic document is bench-only (`?mode=bench`). The shape of the work:
 
 ```
 raw pointer samples
@@ -108,9 +111,31 @@ Two order/shape rules with a real bug behind them:
   independently yields different vertex counts and misaligns the taper from the
   shape.
 
-When this reaches the rasterizer it must be one `fill()` per stroke at tile-local
-coordinates, with geometry cached per `(objectId, styleRevision)` and regenerated
-only on edit (plan §7.1).
+The rasterizer builds a per-tile draw plan (paint order, style-run batching,
+cull) and fills every stroke with one `fill('nonzero')` at tile-local
+coordinates. Geometry is rebuilt per tile rather than cached per object: a tile's
+candidate set is small after culling, and the cache the plan calls for
+(`objectId, styleRevision`) is a measurement-driven optimisation with no
+measurement behind it yet. The plan is plain data, so it is asserted without a
+canvas in `tile-draw-plan.test.ts`.
+
+## Invalidation
+
+An edit produces a dirty world bbox. ADR 0004 fixes *which* tiles that bbox
+re-rasterizes: the ideal LOD at the edit's time plus its cached ancestors, with
+coarser levels regenerated lazily on demand.
+
+Two paths consume the dirty rect, and both must read it in the same order:
+
+1. **Commit / erase.** `ToolSession.end` and `EraserTool.onErase` read the stroke
+   bboxes from the store and queue the tiles.
+2. **Undo / redo.** Discard the stored rect, apply the op, then read the rect the
+   op produced. Reading before the mutation invalidates the *previous* edit's
+   tiles — a bug that showed up as two undos in a row re-rasterizing the wrong
+   region, and is now covered by `drawing-undo-invalidation.test.ts`.
+
+The eraser cursor is drawn on the overlay, not into tiles: a ring is transient
+feedback and must never trigger rasterization (invariant 3).
 
 ## What is not implemented yet
 
