@@ -1,0 +1,305 @@
+/**
+ * Raw samples → a committable pen stroke (plan §7.1, M2-6).
+ *
+ * This is the one entry point a tool calls on pointer-up. It applies the whole
+ * pipeline in order, and the order matters:
+ *
+ * 1. **Thin** samples closer than a threshold. A stylus held still reports many
+ *    identical points; carrying them forward makes the resampler emit thousands
+ *    of coincident vertices and the outline builder divide by near-zero chords.
+ * 2. **Resample** the raw polyline *before* smoothing. Smoothing first would
+ *    interpolate between samples 30 world units apart on a fast drag, producing
+ *    a curve whose vertex density follows the input speed rather than the
+ *    stroke's shape.
+ * 3. **Smooth** the uniformly spaced polyline with centripetal Catmull–Rom.
+ * 4. **Fit the bbox to the outline, not the centreline.** The bbox drives the
+ *    spatial index and tile invalidation; a centreline bbox culls the ink just
+ *    outside it and clips the stroke's edges.
+ *
+ * Positions and pressures are thinned, resampled, and smoothed as one channel
+ * set, so a pressure value and its point share a vertex index at every stage.
+ * Doing them separately is how a tapered stroke ends up with its taper offset
+ * from its shape.
+ */
+
+import { worldRectFromCorners, type WorldRect } from '../../shared/geometry.ts';
+import type { LayerId, ObjectId, PenStroke, StrokeGeometry, StyleId } from '../types.ts';
+import { buildOutline } from './outline.ts';
+import { resampleUniform } from './resample.ts';
+import { catmullRomChannels } from './spline.ts';
+
+/** One input sample. `pressure` is present only for pressure-capable pointers. */
+export interface RawSample {
+  readonly xWorld: number;
+  readonly yWorld: number;
+  /** Normalized `[0, 1]`; absent means "this device has no pressure". */
+  readonly pressure?: number;
+}
+
+/** Identity and style for the stroke being built. */
+export interface BuildStrokeOptions {
+  readonly id: ObjectId;
+  readonly layerId: LayerId;
+  readonly z: number;
+  readonly styleId: StyleId;
+  readonly widthWorld: number;
+  readonly seed: number;
+}
+
+/** Samples closer than this are dropped as noise (plan §7.1). */
+const MIN_SAMPLE_SPACING_WORLD = 0.25;
+/** Target spacing of the resampled centreline, in world units. */
+const RESAMPLE_STEP_WORLD = 1;
+/** Plan §6.6: a stroke may carry at most 10k points. */
+const MAX_VERTICES = 10_000;
+
+/** A thinned polyline: positions and the pressure channel share indices. */
+interface Polyline {
+  readonly xs: number[];
+  readonly ys: number[];
+  /** One value per point, or `undefined` when the stroke has no pressure. */
+  readonly pressures: number[] | undefined;
+}
+
+/**
+ * Builds a pen stroke from raw samples.
+ *
+ * @param options - Identity, style, and width.
+ * @param samples - Pointer samples in world units, in input order.
+ * @returns A committable {@link PenStroke}.
+ * @throws RangeError when fewer than two usable samples are supplied, when a
+ *   coordinate is non-finite, or when the width is unusable.
+ */
+export function buildPenStroke(
+  options: BuildStrokeOptions,
+  samples: readonly RawSample[],
+): PenStroke {
+  const { widthWorld } = options;
+  if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
+    throw new RangeError(`pen stroke width must be positive, got ${String(widthWorld)}`);
+  }
+  const thinned = thinSamples(samples);
+  // Thinning can collapse a tap to a single point; a stroke needs two.
+  if (thinned.xs.length < 2) {
+    throw new RangeError('pen stroke needs at least two distinct samples');
+  }
+
+  // Smooth *then* resample (plan §7.1 orders them this way for a reason).
+  // Resampling first turns the corner into a single vertex among collinear
+  // neighbours, and a spline through collinear points is a straight line — the
+  // stroke keeps its exact right angle and smoothing silently does nothing.
+  const channels = splitChannels(
+    interleave(thinned.xs, thinned.ys, thinned.pressures),
+    thinned.pressures === undefined ? 2 : 3,
+  );
+  const smoothed = mergeChannels(catmullRomChannels(channels, SMOOTH_SUBDIVISIONS));
+  const geometry = toGeometry(
+    resampleUniform({
+      points: positionsOf(smoothed, thinned.pressures === undefined ? 2 : 3),
+      ...(thinned.pressures === undefined ? {} : { pressures: pressuresOf(smoothed, 3) }),
+      stepWorld: resampleStep(thinned),
+    }),
+    thinned.pressures !== undefined,
+  );
+  const outline = buildOutline({
+    points: toFlatPoints(geometry),
+    widthWorld,
+    ...(geometry.pressure === null ? {} : { pressures: Array.from(geometry.pressure) }),
+  });
+  return {
+    kind: 'pen',
+    id: options.id,
+    layerId: options.layerId,
+    z: options.z,
+    bbox: boundsOf(outline, geometry),
+    styleId: options.styleId,
+    seed: options.seed,
+    geometry,
+  };
+}
+
+/**
+ * Drops samples closer than {@link MIN_SAMPLE_SPACING_WORLD} to the previous,
+ * always keeping the first and the last.
+ *
+ * The last sample is the pen lift; dropping it shortens the stroke. A
+ * non-finite coordinate is rejected rather than skipped, because a `NaN` would
+ * propagate into the bbox, then into the spatial index, where it breaks pruning
+ * for every later query.
+ */
+function thinSamples(samples: readonly RawSample[]): Polyline {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const pressures: number[] = [];
+  let hasPressure = false;
+
+  for (const sample of samples) {
+    if (!Number.isFinite(sample.xWorld) || !Number.isFinite(sample.yWorld)) {
+      throw new RangeError('pen stroke sample has a non-finite coordinate');
+    }
+    const previousX = xs[xs.length - 1];
+    const previousY = ys[ys.length - 1];
+    if (
+      previousX !== undefined &&
+      previousY !== undefined &&
+      Math.hypot(sample.xWorld - previousX, sample.yWorld - previousY) < MIN_SAMPLE_SPACING_WORLD &&
+      // Never drop the final sample: the pen lift must survive.
+      sample !== samples[samples.length - 1]
+    ) {
+      continue;
+    }
+    xs.push(sample.xWorld);
+    ys.push(sample.yWorld);
+    if (sample.pressure !== undefined) {
+      hasPressure = true;
+      pressures.push(sample.pressure);
+    } else {
+      pressures.push(0);
+    }
+  }
+
+  return { xs, ys, pressures: hasPressure ? pressures : undefined };
+}
+
+/**
+ * The resampling step, widened so a very long stroke stays under the vertex cap.
+ *
+ * Widening the step decimates the stroke uniformly; truncating it instead would
+ * lose the end of the stroke, which is visible on screen.
+ */
+function resampleStep(polyline: Polyline): number {
+  let length = 0;
+  for (let index = 1; index < polyline.xs.length; index += 1) {
+    length += Math.hypot(
+      (polyline.xs[index] ?? 0) - (polyline.xs[index - 1] ?? 0),
+      (polyline.ys[index] ?? 0) - (polyline.ys[index - 1] ?? 0),
+    );
+  }
+  return Math.max(RESAMPLE_STEP_WORLD, length / MAX_VERTICES);
+}
+
+/** Subdivision factor of the smoothing spline; 4 is smooth at a 1-unit resample. */
+const SMOOTH_SUBDIVISIONS = 4;
+
+/** Splits an interleaved array into `channelCount` parallel channels. */
+function splitChannels(source: readonly number[], channelCount: number): number[][] {
+  const channels: number[][] = Array.from({ length: channelCount }, () => []);
+  for (let index = 0; index < source.length; index += 1) {
+    channels[index % channelCount]?.push(source[index] ?? 0);
+  }
+  return channels;
+}
+
+/** Merges parallel channels back into one interleaved array. */
+function mergeChannels(channels: readonly (readonly number[])[]): number[] {
+  const output: number[] = [];
+  const count = channels[0]?.length ?? 0;
+  for (let index = 0; index < count; index += 1) {
+    for (const channel of channels) {
+      output.push(channel[index] ?? 0);
+    }
+  }
+  return output;
+}
+
+/** Interleaves x, y, and (optionally) pressure into one channel array. */
+function interleave(
+  xs: readonly number[],
+  ys: readonly number[],
+  pressures: readonly number[] | undefined,
+): number[] {
+  const output: number[] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    output.push(xs[index] ?? 0, ys[index] ?? 0);
+    if (pressures !== undefined) {
+      output.push(pressures[index] ?? 0);
+    }
+  }
+  return output;
+}
+
+/** Extracts the interleaved positions from a channel array. */
+function positionsOf(source: readonly number[], channelCount: number): number[] {
+  const output: number[] = [];
+  for (let index = 0; index < source.length; index += channelCount) {
+    output.push(source[index] ?? 0, source[index + 1] ?? 0);
+  }
+  return output;
+}
+
+/** Extracts the pressure channel from an interleaved array. */
+function pressuresOf(source: readonly number[], channelCount: number): number[] {
+  const output: number[] = [];
+  for (let index = 2; index < source.length; index += channelCount) {
+    output.push(source[index] ?? 0);
+  }
+  return output;
+}
+
+/** Converts the interleaved resampled array into SoA geometry, float32-rounded. */
+function toGeometry(smoothed: readonly number[], hasPressure: boolean): StrokeGeometry {
+  const channelCount = hasPressure ? 3 : 2;
+  const count = Math.floor(smoothed.length / channelCount);
+  const xs = new Float32Array(count);
+  const ys = new Float32Array(count);
+  for (let index = 0; index < count; index += 1) {
+    xs[index] = smoothed[index * channelCount] ?? 0;
+    ys[index] = smoothed[index * channelCount + 1] ?? 0;
+  }
+  if (!hasPressure) {
+    return { xs, ys, pressure: null };
+  }
+  const pressure = new Float32Array(count);
+  for (let index = 0; index < count; index += 1) {
+    pressure[index] = smoothed[index * channelCount + 2] ?? 0;
+  }
+  return { xs, ys, pressure };
+}
+
+/** Reconstructs flat positions from stored geometry. */
+function toFlatPoints(geometry: StrokeGeometry): number[] {
+  const points: number[] = [];
+  for (let index = 0; index < geometry.xs.length; index += 1) {
+    points.push(geometry.xs[index] ?? 0, geometry.ys[index] ?? 0);
+  }
+  return points;
+}
+
+/**
+ * Bounds of the drawn stroke, from its outline.
+ *
+ * The outline is derived from the float32-rounded geometry, so the stored bbox
+ * and the stored points cannot disagree by a rounding error — which would let an
+ * indexed object fall a float32-ulp outside the rect it was indexed with.
+ */
+function boundsOf(outline: readonly number[], geometry: StrokeGeometry): WorldRect {
+  if (outline.length < 2) {
+    return boundsOfPoints(geometry);
+  }
+  return worldRectFromCorners(
+    extreme(outline, 0, Math.min),
+    extreme(outline, 1, Math.min),
+    extreme(outline, 0, Math.max),
+    extreme(outline, 1, Math.max),
+  );
+}
+
+/** Falls back to the centreline bounds when no outline could be built. */
+function boundsOfPoints(geometry: StrokeGeometry): WorldRect {
+  const points = toFlatPoints(geometry);
+  return worldRectFromCorners(
+    extreme(points, 0, Math.min),
+    extreme(points, 1, Math.min),
+    extreme(points, 0, Math.max),
+    extreme(points, 1, Math.max),
+  );
+}
+
+/** Min or max of every even (`stride` 0) or odd (`stride` 1) value. */
+function extreme(values: readonly number[], stride: 0 | 1, reduce: typeof Math.min): number {
+  let result = reduce === Math.min ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+  for (let index = stride; index < values.length; index += 2) {
+    result = reduce(result, values[index] ?? result);
+  }
+  return Number.isFinite(result) ? result : 0;
+}

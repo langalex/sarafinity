@@ -881,12 +881,12 @@ Goal: buttery pan/zoom over an empty canvas, then over a synthetic document. No 
 
 Goal: draw crisp pen strokes that commit into tiles; undo; eraser.
 
-- [ ] M2-1 Scene object types + `SceneStore` + ops + inverse ops + undo/redo stack with bounds; unit tests.
-- [ ] M2-2 rbush spatial index; insert/remove/update on edits; viewport/tile queries; hit test API; performance test at 100k objects (<0.3 ms query).
-- [ ] M2-3 Styles table (color, width, opacity, blend, pen preset) and layer scaffolding; styles deduplicated by `(color, opacity, width, blend)`.
+- [x] M2-1 Scene object types + `SceneStore` + ops + inverse ops + undo/redo stack with bounds; unit tests. *(Pen strokes only; `brush`/`text` added in M3. Undo bounded at 200 entries or 32 MB retained geometry.)*
+- [~] M2-2 rbush spatial index; insert/remove/update on edits; viewport/tile queries; hit test API; performance test at 100k objects (<0.3 ms query). *Insert/remove/query and the 100k perf test are done (measured p50 0.011 ms). **The precise hit-test API (eraser, text selection) is not implemented** — those callers do not exist yet.*
+- [~] M2-3 Styles table (color, width, opacity, blend, pen preset) and layer scaffolding; styles deduplicated by `(color, opacity, width, blend)`. *Table, dedupe, validation and load-time `define` are done. **Layer scaffolding is not implemented** (plan §14.1 item 3 — layers user-visible in v1? — is still open). Pen preset is not part of `StyleSpec` yet; presets land with M2-10.*
 - [ ] M2-4 Input pipeline: normalized samples, coalesced batching in rAF, palm rejection, second-finger cancel → gesture, pressure normalization per pointer type.
 - [ ] M2-5 Overlay canvas + in-progress stroke rendering (vector, crisp) with predicted-point option behind a flag.
-- [ ] M2-6 Pen tool: Catmull–Rom smoothing, adaptive resampling, pressure→width, taper; outline polygon generation; round/flat caps; self-intersection handling.
+- [~] M2-6 Pen tool: Catmull–Rom smoothing, adaptive resampling, pressure→width, taper; outline polygon generation; round/flat caps; self-intersection handling. *The geometry pipeline exists and is tested (`src/scene/pen/`: centripetal smoothing, uniform resampling, pressure→width with a floor, closed outline with round caps, outline-derived bbox). **Flat caps, explicit taper, and self-intersection handling are not implemented**; nonzero-winding `fill()` is the current answer to crossings. **The tool itself (begin/update/end) is M2-4/M2-5.***
 - [ ] M2-7 Commit path: on pointer-up, add object → dirty tiles → queue raster → clear overlay; ensure no frame > 20 ms on commit.
 - [ ] M2-8 Dirty-tile invalidation from edits (bbox→tiles at all LODs that could render the object? — see note) with budgeted queue and center-out priority.
 - [ ] M2-9 Whole-stroke eraser with hit testing + undo; eraser cursor on overlay.

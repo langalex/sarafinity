@@ -83,6 +83,35 @@ meantime.
 This is not an optimization, it is a correctness requirement. An unbudgeted cold
 fill measured 1.2 s for 64 tiles in Chromium — roughly 150 dropped frames.
 
+## Scene geometry (M2, not yet in the frame path)
+
+The pen pipeline in `src/scene/pen/` produces the polygon a future rasterizer will
+fill. It is **not wired into the frame loop yet** — the app still rasterizes the
+synthetic bench document. The shape of the work:
+
+```
+raw pointer samples
+  → thin      drop samples < 0.25 world units apart, keep first and last
+  → smooth    centripetal Catmull–Rom, positions and pressure together
+  → resample  uniform arc-length step (1 world unit, widened for very long strokes)
+  → outline   perpendicular offset both sides, round caps, one closed polygon
+  → bbox      from the outline, not the centreline
+```
+
+Two order/shape rules with a real bug behind them:
+
+- **Smooth before resample.** Resampling first collapses a corner to a single
+  vertex among collinear neighbours, and a spline through collinear points is a
+  straight line — smoothing then does nothing visible. A test asserts the
+  committed corner bows.
+- **Pressure shares the position's parameterisation.** Smoothing the channels
+  independently yields different vertex counts and misaligns the taper from the
+  shape.
+
+When this reaches the rasterizer it must be one `fill()` per stroke at tile-local
+coordinates, with geometry cached per `(objectId, styleRevision)` and regenerated
+only on edit (plan §7.1).
+
 ## What is not implemented yet
 
 - **Progressive sharpening on zoom** (plan §5.6): no settle timer, no center-out

@@ -1,20 +1,32 @@
 # Architecture
 
 **This document describes the code as it exists today.** It covers M1 (the
-infinite canvas). Modules listed in the plan's map (§4.1) but not described here
-do not exist yet. If this doc and the source disagree, the doc is wrong.
+infinite canvas) plus the M2 work landed so far: the scene model, ops, undo, the
+spatial index, the style table, and the pen geometry pipeline. Modules listed in
+the plan's map (§4.1) but not described here do not exist yet. If this doc and
+the source disagree, the doc is wrong.
 
-## Status: M1 — infinite canvas foundation
+## Status: M2 in progress — scene model and pen geometry
 
 The repository contains the toolchain, the camera, tile math, a tile cache, a
-single rAF scheduler, the compositor, pointer/wheel input, and a synthetic
-document bench. There is **no scene model, no tools, and no persistence** — a
-stroke cannot be drawn, only panned and zoomed over. Those arrive in M2 and M4.
+single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
+bench, and now:
+
+- **`src/scene/`** — object types, `SceneStore`, ops with inverses, a bounded
+  undo stack, an rbush-backed spatial index, a deduplicated style table, and the
+  pen pipeline (smoothing → resampling → outline → bbox).
+- **ADR 0003** — rbush and fast-check were added, verified, and recorded.
+
+What is still M1-era: **the app does not draw.** There is no tool, no overlay
+stroke, no commit path, and the bench rasterizer still draws the synthetic
+document rather than scene objects. The pen pipeline produces a `PenStroke`, but
+nothing calls `buildPenStroke` from input yet. Those are the remaining M2 tasks
+(M2-4, M2-5, M2-7, M2-8) and M2-9 onward. Persistence is M4.
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
-measurement artifacts and could not be trusted. M1 proceeded on the assumption
-that the plan §2.1 budgets hold, which is a decision, not a measurement. See
-`docs/spikes.md`.
+measurement artifacts and could not be trusted. M1 and M2 proceed on the
+assumption that the plan §2.1 budgets hold, which is a decision, not a
+measurement. See `docs/spikes.md`.
 
 ## What runs today
 
@@ -34,6 +46,10 @@ index.html
 freely; nothing may import `app` (AGENTS.md §7). It owns exactly one piece of
 mutable state — the camera — and delegates the frame body to `frame.ts` so that
 booting stays under the 50-line function limit.
+
+`src/scene/` is **not yet wired into the app**: it is a complete, tested module
+waiting for the M2 tool and commit-path tasks. That is deliberate — the scene and
+the renderer stay decoupled until the tool exists to drive them.
 
 ## Modules
 
@@ -154,6 +170,54 @@ otherwise rasterizes every visible tile in one frame, which was measured at
 Degradation ladder (plan §10.5) is not implemented yet; `?renderer=debug` and
 `?renderer=none` exist as diagnostic modes.
 
+### `src/scene/` — object model, ops, undo, pen geometry
+
+`scene` is a leaf: it imports only `shared`, so the renderer may read scene state
+and nothing in the scene reaches toward rendering, UI, or persistence.
+
+| File | Responsibility |
+|---|---|
+| `types.ts` | `SceneObject` union, branded `ObjectId`/`LayerId`, SoA `StrokeGeometry` |
+| `ops.ts` | `SceneOp` as data, plus the undo byte accounting |
+| `store.ts` | object map + spatial index + revision + dirty bbox, behind one funnel |
+| `undo.ts` | bounded two-stack undo/redo over inverse ops |
+| `styles.ts` | value-deduplicated `StyleSpec` table |
+| `index/spatial-index.ts` | the rbush wrapper and its validation |
+| `pen/spline.ts` | centripetal Catmull–Rom, single- and multi-channel |
+| `pen/resample.ts` | uniform arc-length resampling |
+| `pen/outline.ts` | variable-width closed outline polygon |
+| `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke` |
+
+Load-bearing rules:
+
+- **Every mutation goes through `SceneStore` and returns its inverse.** `apply`
+  computes the inverse from pre-edit state, so undo and redo are the same code
+  path and cannot drift. `add`/`remove` bump the revision and union the dirty
+  bbox themselves, so a caller cannot forget invariant 4.
+- **The spatial index cannot drift from the object map** because one funnel
+  maintains both. The index rejects a `NaN` or inverted bbox at insertion: either
+  would make an object present in `get` but invisible to every tile query, which
+  reads as a rendering bug.
+- **Ops reference whole objects, not field diffs.** Objects are immutable, so an
+  undo entry holds the exact reference and restores identity. Only a *remove's*
+  inverse retains geometry, which is what the undo byte budget counts.
+- **Undo is bounded by 200 entries or 32 MB of retained geometry** (plan §6.5),
+  whichever trips first; the newest entry is always kept.
+- **Style color is resolved sRGB hex, never a palette index**, so a palette edit
+  cannot alter existing artwork (plan §7.6). Hex is validated at intern time
+  because the PDF path parses it.
+- **Pen pipeline order is thin → smooth → resample → outline.** Smoothing must
+  precede resampling: resampling first turns a corner into one vertex among
+  collinear neighbours, and a spline through collinear points is a straight line,
+  so smoothing silently does nothing. This was a real bug, caught by a test that
+  asserted the corner bows.
+- **Pressure is smoothed with the same parameterisation as position**
+  (`catmullRomChannels`), not independently, or the taper shifts relative to the
+  shape. Pressure is never fed through the position spline.
+- **The stroke bbox comes from the outline**, so it covers the ink rather than
+  the centreline, and it is derived from the float32-rounded geometry so the
+  stored points cannot fall outside the stored bbox.
+
 ## Dependency direction
 
 ```
@@ -162,22 +226,35 @@ input   → camera, shared
 render  → camera, perf, shared
 camera  → shared
 perf    → shared
+scene   → shared
 shared  → (nothing)
 ```
 
 No cycles. Cross-module imports go through each module's `index.ts`.
 
+`scene` is complete but **not yet imported by `app`**: the tool and commit path
+that will drive it are M2-4/M2-7.
+
 ## Testing today
 
-- **Unit** (`vite-plus/test`, `node` env, no DOM): 193 tests across camera,
+- **Unit** (`vite-plus/test`, `node` env, no DOM): 314 tests across camera,
   shared geometry and PRNG, tile keys and LOD, the tile cache (including
   bitmap-close-on-evict and LRU order), the scheduler (driven by a fake frame
-  host — no timers), the compositor, gestures, wheel handling, and the synthetic
-  generator.
+  host — no timers), the compositor, gestures, wheel handling, the synthetic
+  generator, and the whole `scene` module.
+- **Property** (`fast-check`): store/index consistency under arbitrary
+  add/remove sequences and arbitrary query rects; outline containment. These
+  guard the invariants example tests can only sample.
+- **Perf**: `spatial-index.perf.test.ts` bulk-loads 100k objects and asserts the
+  viewport query median. Measured 48.9 ms load, 0.011 ms query p50 (plan §6.3
+  budget is 0.3 ms).
+- **Type-level**: `types.types.test.ts`. Note that `expectTypeOf` is a runtime
+  no-op under `vp test`; the guard that actually bites is a `@ts-expect-error`
+  checked by `vp check`.
 - **e2e** (Playwright, Chromium): boot and canvas sizing, HUD toggle, drag and
   ctrl+wheel without console errors, and the idle-loop assertions above.
-- **No golden-image, fuzz, or perf-regression harness exists yet.** Golden images
-  start with M2's brushes; fuzz with M4's parser.
+- **No golden-image, fuzz, or canvas raster harness exists yet.** Golden images
+  start with M2's pen presets and the M3 brushes; fuzz with M4's parser.
 
 ## Glossary
 
@@ -194,4 +271,6 @@ No cycles. Cross-module imports go through each module's `index.ts`.
 | **R1 / R2** | Reference iPads: M1/M2 Pro at 120 Hz; M1 Air at 60 Hz. |
 | **Golden test** | Pixel/PDF comparison against a reviewed reference artifact. |
 | **dpr** | Device pixel ratio. |
+| **Outline** | The closed polygon traced from a stroke's centreline and width; what `fill()` paints. |
+| **Inverse op** | The op that undoes another; `SceneStore.apply` returns it. |
 | **Overscan** | Whole tile rings rendered beyond the viewport so panning reveals no blanks. |

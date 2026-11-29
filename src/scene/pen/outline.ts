@@ -1,0 +1,247 @@
+/**
+ * Variable-width stroke outlines (plan §7.1, M2-6).
+ *
+ * A pen stroke is drawn as **one closed polygon filled once**, not as a series
+ * of line segments. That is what gives crisp, consistent edges at every LOD and
+ * what lets the whole stroke be a single `fill()` in the tile rasterizer.
+ *
+ * The construction is the plan's: offset the centreline perpendicular on both
+ * sides (`left = p + n·w/2`, `right = p − n·w/2`), walk the left side forward and
+ * the right side backward, and close. Round caps are approximated with a small
+ * fan, which keeps the segment count bounded per stroke (§7.1 "keep the segment
+ * count LOD-aware").
+ *
+ * Three details that decide whether the result looks like ink or like a bug:
+ *
+ * - **Width comes from pressure per point**, not per stroke, so the outline has
+ *   to be built against a variable half-width at each vertex. Using the mean
+ *   width (what the M1 bench rasterizer does, deliberately, because it has no
+ *   styles) turns a tapered stroke into a flat one.
+ * - **Perpendiculars at a corner are averaged and renormalised.** Taking the
+ *   perpendicular of each incoming segment independently leaves a notch on the
+ *   outside of every turn; the averaged normal is the mitre, and renormalising
+ *   it stops a sharp turn from ballooning the width.
+ * - **A degenerate (zero-length) segment cannot produce a normal.** A stylus
+ *   held still reports many identical samples; a 0/0 normal is `NaN`, and one
+ *   `NaN` vertex makes the whole path invisible. Those segments reuse the last
+ *   good normal.
+ */
+
+/** Minimum fraction of the base width a zero-pressure point keeps. */
+const MIN_WIDTH_FRACTION = 0.15;
+/** Arc segments in a round cap; 6 is smooth at typical stroke sizes. */
+const CAP_SEGMENTS = 6;
+
+/**
+ * Width at a point, from base width and normalized pressure.
+ *
+ * Plan §7.1: `width = baseWidth × f(pressure)`. Pressure scales the width
+ * linearly and is floored rather than reaching zero: a pen-up sample reports
+ * pressure 0, and a zero-width vertex makes the outline degenerate, which reads
+ * as a gap in the stroke.
+ *
+ * @param baseWidthWorld - The style's width.
+ * @param pressure - Normalized pressure in `[0, 1]`, or `undefined` for input
+ *   that carries none.
+ * @returns A positive width in world units.
+ */
+export function widthAt(baseWidthWorld: number, pressure: number | undefined): number {
+  if (pressure === undefined || !Number.isFinite(pressure)) {
+    return baseWidthWorld;
+  }
+  const clamped = Math.min(1, Math.max(0, pressure));
+  return baseWidthWorld * Math.max(MIN_WIDTH_FRACTION, clamped);
+}
+
+/** Inputs to {@link buildOutline}. */
+export interface OutlineOptions {
+  /** Flat `[x0, y0, …]` centreline, already smoothed and resampled. */
+  readonly points: readonly number[];
+  /** Uniform stroke width, used when `pressures` is absent. */
+  readonly widthWorld: number;
+  /** One normalized pressure per point; drives per-vertex width. */
+  readonly pressures?: readonly number[];
+}
+
+/** A 2D vector; module-local so no intermediate object escapes. */
+interface Vec {
+  x: number;
+  y: number;
+}
+
+/** The last usable unit normal, threaded through degenerate segments. */
+interface NormalState {
+  last: Vec | undefined;
+}
+
+/**
+ * Builds a closed outline polygon for a stroke.
+ *
+ * @param options - Centreline, width, and optional per-point pressure.
+ * @returns A flat `[x0, y0, …]` polygon whose last vertex repeats the first, or
+ *   an empty array when the path has no direction (fewer than two distinct
+ *   points).
+ * @throws RangeError when the point array is unpaired or the width is unusable.
+ */
+export function buildOutline(options: OutlineOptions): number[] {
+  const { points, widthWorld, pressures } = options;
+  if (points.length % 2 !== 0) {
+    throw new RangeError(`outline: points must be x,y pairs, got length ${String(points.length)}`);
+  }
+  if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
+    throw new RangeError(`outline: widthWorld must be positive, got ${String(widthWorld)}`);
+  }
+  const pointCount = points.length / 2;
+  if (pointCount < 2) {
+    return [];
+  }
+  assertPressureCount(pressures, pointCount);
+
+  const left: Vec[] = [];
+  const right: Vec[] = [];
+  const state: NormalState = { last: undefined };
+  for (let index = 0; index < pointCount; index += 1) {
+    const point = readPoint(points, index);
+    const normal = normalAt(points, pointCount, index, state);
+    const half = widthAt(widthWorld, pressures?.[index]) / 2;
+    left.push({ x: point.x + normal.x * half, y: point.y + normal.y * half });
+    right.push({ x: point.x - normal.x * half, y: point.y - normal.y * half });
+  }
+
+  const polygon: number[] = [];
+  for (const vertex of left) {
+    polygon.push(vertex.x, vertex.y);
+  }
+  appendCap(polygon, left[left.length - 1], right[right.length - 1]);
+  for (let index = right.length - 1; index >= 0; index -= 1) {
+    const vertex = right[index];
+    if (vertex !== undefined) {
+      polygon.push(vertex.x, vertex.y);
+    }
+  }
+  appendCap(polygon, right[0], left[0]);
+  // Repeat the first vertex so the polygon is explicitly closed: `fill()` closes
+  // implicitly, but a `stroke()` for debugging and the print path do not.
+  const first = left[0];
+  if (first !== undefined) {
+    polygon.push(first.x, first.y);
+  }
+  return polygon;
+}
+
+/**
+ * Validates the pressure channel's length.
+ *
+ * Split from {@link buildOutline} to keep its cyclomatic complexity inside the
+ * AGENTS.md §6 limit; the rule is worth honouring even when the split is this
+ * small, because "the validator is a function" is what lets it be tested alone.
+ *
+ * @param pressures - The channel, if present.
+ * @param pointCount - Expected number of values.
+ * @throws RangeError when the lengths disagree.
+ */
+function assertPressureCount(pressures: readonly number[] | undefined, pointCount: number): void {
+  if (pressures !== undefined && pressures.length !== pointCount) {
+    throw new RangeError(
+      `outline: pressures must have one value per point, got ${String(pressures.length)} for ${String(pointCount)}`,
+    );
+  }
+}
+
+/** Reads point `index` from a flat pair array. */
+function readPoint(points: readonly number[], index: number): Vec {
+  return { x: points[index * 2] ?? 0, y: points[index * 2 + 1] ?? 0 };
+}
+
+/**
+ * The unit normal at a vertex, averaged across the adjacent segments.
+ *
+ * Averaging is the mitre: using only the incoming segment's perpendicular leaves
+ * a notch on the outside of every turn. Degenerate neighbours are skipped (their
+ * perpendicular is undefined) and a vertex surrounded by degenerate segments
+ * reuses the last good normal, so a held-still stylus cannot produce `NaN`.
+ */
+function normalAt(
+  points: readonly number[],
+  pointCount: number,
+  index: number,
+  state: NormalState,
+): Vec {
+  const here = readPoint(points, index);
+  let sumX = 0;
+  let sumY = 0;
+  if (index > 0) {
+    const previous = readPoint(points, index - 1);
+    const unit = unitPerpendicular(previous, here);
+    if (unit !== undefined) {
+      sumX += unit.x;
+      sumY += unit.y;
+      state.last = unit;
+    }
+  }
+  if (index < pointCount - 1) {
+    const next = readPoint(points, index + 1);
+    const unit = unitPerpendicular(here, next);
+    if (unit !== undefined) {
+      sumX += unit.x;
+      sumY += unit.y;
+      state.last = unit;
+    }
+  }
+  const length = Math.hypot(sumX, sumY);
+  if (length < 1e-9) {
+    // Opposite neighbours (a perfect fold-back) or an all-degenerate vertex.
+    return state.last ?? { x: 0, y: -1 };
+  }
+  return { x: sumX / length, y: sumY / length };
+}
+
+/**
+ * Unit perpendicular to the segment `from → to`, or `undefined` when the segment
+ * has no direction.
+ *
+ * Rotating the direction by −90° gives the "left" normal for a path travelling
+ * in increasing x, which is the convention the outline walk assumes.
+ */
+function unitPerpendicular(from: Vec, to: Vec): Vec | undefined {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 1e-9) {
+    return undefined;
+  }
+  return { x: dy / length, y: -dx / length };
+}
+
+/**
+ * Appends a round cap approximating the semicircle from `from` to `to`.
+ *
+ * The cap is a fan around the midpoint of the two rim points, which is the last
+ * centreline point. Six segments keep a triangular silhouette at high zoom from
+ * appearing on a wide stroke without adding meaningfully to the vertex count.
+ */
+function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined): void {
+  if (from === undefined || to === undefined) {
+    return;
+  }
+  const centerX = (from.x + to.x) / 2;
+  const centerY = (from.y + to.y) / 2;
+  const radius = Math.hypot(from.x - centerX, from.y - centerY);
+  if (radius < 1e-9) {
+    return;
+  }
+  const startAngle = Math.atan2(from.y - centerY, from.x - centerX);
+  const endAngle = Math.atan2(to.y - centerY, to.x - centerX);
+  // Take the short way round; the rim points are a semicircle apart at most.
+  let sweep = endAngle - startAngle;
+  while (sweep > Math.PI) {
+    sweep -= Math.PI * 2;
+  }
+  while (sweep < -Math.PI) {
+    sweep += Math.PI * 2;
+  }
+  for (let step = 1; step < CAP_SEGMENTS; step += 1) {
+    const angle = startAngle + (sweep * step) / CAP_SEGMENTS;
+    polygon.push(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius);
+  }
+}
