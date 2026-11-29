@@ -16,6 +16,7 @@ const STYLE_SPEC = {
   opacity: 1,
   widthWorld: 10,
   blend: 'source-over',
+  preset: 'ink',
 } as const;
 
 /** A straight horizontal stroke from `(0, 0)` to `(100, 0)` at style `styleId`. */

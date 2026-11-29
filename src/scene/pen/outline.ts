@@ -27,8 +27,14 @@
  *   good normal.
  */
 
-/** Minimum fraction of the base width a zero-pressure point keeps. */
-const MIN_WIDTH_FRACTION = 0.15;
+/**
+ * Default minimum fraction of the base width a zero-pressure point keeps.
+ *
+ * The pen preset overrides this per style (M2-10): a pencil's floor is far lower
+ * than ink's. This value is the fallback for a caller that has no preset — the
+ * hit test and the bench, which measure against a nominal width.
+ */
+export const DEFAULT_PRESSURE_FLOOR = 0.15;
 /** Arc segments in a round cap; 6 is smooth at typical stroke sizes. */
 const CAP_SEGMENTS = 6;
 
@@ -43,14 +49,24 @@ const CAP_SEGMENTS = 6;
  * @param baseWidthWorld - The style's width.
  * @param pressure - Normalized pressure in `[0, 1]`, or `undefined` for input
  *   that carries none.
+ * @param pressureFloor - Smallest width fraction a zero-pressure point keeps,
+ *   from the pen preset (M2-10). Defaults to {@link DEFAULT_PRESSURE_FLOOR}.
  * @returns A positive width in world units.
  */
-export function widthAt(baseWidthWorld: number, pressure: number | undefined): number {
+export function widthAt(
+  baseWidthWorld: number,
+  pressure: number | undefined,
+  pressureFloor: number = DEFAULT_PRESSURE_FLOOR,
+): number {
   if (pressure === undefined || !Number.isFinite(pressure)) {
     return baseWidthWorld;
   }
   const clamped = Math.min(1, Math.max(0, pressure));
-  return baseWidthWorld * Math.max(MIN_WIDTH_FRACTION, clamped);
+  const floor = Math.min(
+    1,
+    Math.max(0, Number.isFinite(pressureFloor) ? pressureFloor : DEFAULT_PRESSURE_FLOOR),
+  );
+  return baseWidthWorld * Math.max(floor, clamped);
 }
 
 /** Inputs to {@link buildOutline}. */
@@ -61,6 +77,8 @@ export interface OutlineOptions {
   readonly widthWorld: number;
   /** One normalized pressure per point; drives per-vertex width. */
   readonly pressures?: readonly number[];
+  /** Preset pressure floor (M2-10); see {@link widthAt}. */
+  readonly pressureFloor?: number;
 }
 
 /** A 2D vector; module-local so no intermediate object escapes. */
@@ -84,7 +102,7 @@ interface NormalState {
  * @throws RangeError when the point array is unpaired or the width is unusable.
  */
 export function buildOutline(options: OutlineOptions): number[] {
-  const { points, widthWorld, pressures } = options;
+  const { points, widthWorld, pressures, pressureFloor } = options;
   if (points.length % 2 !== 0) {
     throw new RangeError(`outline: points must be x,y pairs, got length ${String(points.length)}`);
   }
@@ -103,7 +121,7 @@ export function buildOutline(options: OutlineOptions): number[] {
   for (let index = 0; index < pointCount; index += 1) {
     const point = readPoint(points, index);
     const normal = normalAt(points, pointCount, index, state);
-    const half = widthAt(widthWorld, pressures?.[index]) / 2;
+    const half = widthAt(widthWorld, pressures?.[index], pressureFloor) / 2;
     left.push({ x: point.x + normal.x * half, y: point.y + normal.y * half });
     right.push({ x: point.x - normal.x * half, y: point.y - normal.y * half });
   }

@@ -234,7 +234,11 @@ describe('DrawingSession preview', () => {
 
   it('exposes the active style for the overlay colour', () => {
     const { session } = harness();
-    expect(session.activeStyle().colorHex).toMatch(/^#[0-9a-f]{6}$/);
+    // The default ink is the palette's Black, whose hex is uppercase in Appendix
+    // C. The style table's dedupe key is case-sensitive by design (a lowercase
+    // value is a different string), so the case here is asserted rather than
+    // normalised away.
+    expect(session.activeStyle().colorHex).toMatch(/^#[0-9A-F]{6}$/);
   });
 });
 

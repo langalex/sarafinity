@@ -6,6 +6,7 @@ const INK = {
   opacity: 1,
   widthWorld: 4,
   blend: 'source-over',
+  preset: 'ink',
 } as const;
 
 describe('StyleTable.maxWidthWorld', () => {

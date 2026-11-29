@@ -7,6 +7,7 @@ const INK: StyleSpec = {
   opacity: 1,
   widthWorld: 2,
   blend: 'source-over',
+  preset: 'ink',
 };
 
 describe('StyleTable.intern', () => {

@@ -16,12 +16,22 @@
  *   than at print time in front of a user.
  */
 
+import { isPenPresetId, type PenPresetId } from './presets.ts';
 import type { StyleId } from './types.ts';
 
 /** Blend modes the tile rasterizer supports. A closed set, not the DOM's string. */
 export type BlendMode = 'source-over' | 'multiply';
 
-/** The four properties that identify a style (plan §7.6). */
+/**
+ * The properties that identify a style (plan §6.1, §7.6; preset added by M2-10).
+ *
+ * Plan §7.6 defines the dedupe key as `(color, opacity, width, blend)`. M2-3's
+ * task line lists a pen preset as part of the style spec, and M2-10 adds it here:
+ * the preset is part of the key because two strokes at the same colour and width
+ * but different presets must **not** share an opacity row — a marker's 0.4 and a
+ * pencil's 0.55 are properties of the preset, not free-floating numbers, and
+ * deduping across presets would let a settings change relabel one as the other.
+ */
 export interface StyleSpec {
   /** Resolved sRGB color, `#rrggbb`. Lowercase and uppercase are distinct. */
   readonly colorHex: string;
@@ -30,6 +40,8 @@ export interface StyleSpec {
   /** Stroke width in world units; always positive. */
   readonly widthWorld: number;
   readonly blend: BlendMode;
+  /** The pen preset that produced this style (plan §7.1, M2-10). */
+  readonly preset: PenPresetId;
 }
 
 /** The id of the first style a fresh table hands out. */
@@ -53,6 +65,12 @@ function assertValidSpec(spec: StyleSpec): void {
   if (!Number.isFinite(spec.widthWorld) || spec.widthWorld <= 0) {
     throw new RangeError(`style: widthWorld must be positive, got ${String(spec.widthWorld)}`);
   }
+  // The preset arrives from a loaded document as well as from the settings UI,
+  // so it is boundary data: an unknown name must be refused here, where the
+  // caller can be fixed, rather than reaching `penPreset` at raster time.
+  if (!isPenPresetId(spec.preset)) {
+    throw new RangeError(`style: unknown pen preset ${String(spec.preset)}`);
+  }
 }
 
 /**
@@ -68,7 +86,7 @@ function assertValidSpec(spec: StyleSpec): void {
  * @returns A string that is equal only for equal styles.
  */
 function styleKey(spec: StyleSpec): string {
-  return `${spec.colorHex}|${String(spec.opacity)}|${String(spec.widthWorld)}|${spec.blend}`;
+  return `${spec.colorHex}|${String(spec.opacity)}|${String(spec.widthWorld)}|${spec.blend}|${spec.preset}`;
 }
 
 /**

@@ -15,8 +15,8 @@ const tile: TileKey = { i: 0, j: 0, lod: 0 };
 
 /** Two styles: index 1 is opaque black, index 2 is translucent red. */
 const STYLES: readonly StyleSpec[] = [
-  { colorHex: '#1a1a1a', opacity: 1, widthWorld: 4, blend: 'source-over' },
-  { colorHex: '#d93a2b', opacity: 0.5, widthWorld: 8, blend: 'multiply' },
+  { colorHex: '#1a1a1a', opacity: 1, widthWorld: 4, blend: 'source-over', preset: 'ink' },
+  { colorHex: '#d93a2b', opacity: 0.5, widthWorld: 8, blend: 'multiply', preset: 'marker' },
 ];
 
 function styleOf(styleId: number): StyleSpec | undefined {
