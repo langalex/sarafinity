@@ -1,7 +1,8 @@
 # Devcontainer
 
 A Node 26 environment matching `package.json` (`engines.node: >=26.0.0`), with
-the Paseo CLI installed and its daemon published to the host.
+the Paseo CLI installed, its daemon published to the host, and the Claude Code
+CLI available inside the container.
 
 ## Use it
 
@@ -11,8 +12,22 @@ Open the repository in a devcontainer ("Reopen in Container" in VS Code, or):
 devcontainer up --workspace-folder .
 ```
 
-That single command builds the image, installs `@getpaseo/cli`, configures the
-daemon, and starts it.
+That single command builds the image, installs `@getpaseo/cli` and
+`@anthropic-ai/claude-code`, configures the daemon, and starts it.
+
+## Run Claude Code inside the container
+
+`claude` is on `PATH` after creation. The first run prompts for login; the
+credentials live in the container's `~/.claude`, not on the host.
+
+```bash
+claude --version   # → 2.1.332 (Claude Code)
+```
+
+The version is pinned in `setup-claude.sh`. `onCreateCommand` runs only on
+container creation, so a new pin takes effect either by recreating the container
+(`devcontainer up --rebuild`) or by running `bash .devcontainer/setup-claude.sh`
+inside an existing one.
 
 ## Connect from the host
 
@@ -41,6 +56,7 @@ The `serverId` is stable across container restarts, so the registration survives
 | `devcontainer.json` | Image, features, lifecycle commands, and the host port publish. |
 | `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it. |
 | `setup-paseo.sh` | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation. |
+| `setup-claude.sh` | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation. |
 | `start-paseo.sh` | `postStartCommand`: starts the daemon. Idempotent; safe on every start. |
 
 ## Why these settings
@@ -56,6 +72,13 @@ publish anything at the Docker level.
 
 Setup uses `paseo daemon config set`, not `paseo onboard` (which prompts) and not
 `PASEO_LISTEN` (which the supervisor does not forward to the daemon worker).
+
+Claude Code is installed with `--allow-scripts=@anthropic-ai/claude-code`.
+npm 12 blocks lifecycle scripts by default, and the package's `postinstall` is
+what places the native binary — blocked, the install still exits 0 and `claude`
+fails with "native binary not installed". `setup-claude.sh` therefore checks
+`claude --version` rather than trusting npm's exit code. See
+[ADR 0003](../docs/adr/0003-devcontainer-claude-code.md).
 
 ## Security
 
