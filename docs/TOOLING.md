@@ -155,3 +155,44 @@ These are deliberate omissions, not oversights:
 Runner is `ubuntu-latest`, Node 26, `npm ci`. The Playwright report is uploaded
 as an artifact on failure. Golden-image and a11y suites are not present yet —
 they arrive with the renderer in M1/M2.
+
+## Deployment — GitHub Pages
+
+`.github/workflows/deploy-pages.yml` publishes the app shell to GitHub Pages on
+every push to `main`, plus manual `workflow_dispatch`. Plan §11.6: static
+hosting, no server logic.
+
+It runs `npm run check` and `npx vp test run` before building, so a red `main`
+never reaches the live site — the deploy job does not depend on `ci.yml`.
+
+**One-time repository setup** (not scriptable from here): Settings → Pages →
+Build and deployment → Source: **GitHub Actions**. `actions/configure-pages`
+fails when Pages is not already enabled, because enabling it needs a credential
+other than `GITHUB_TOKEN` (`enablement` input) and this repo holds no such
+secret. The job therefore fails loudly on the first run rather than silently
+deploying nothing.
+
+Pages on a **private** repository requires a paid plan. If the site 404s after a
+green run, check the plan before debugging the workflow.
+
+The site's base path is read from `actions/configure-pages` (`/sarafinity` for a
+project site when the repo is named `sarafinity`, empty for a user site) and
+passed to Vite as `--base`, so absolute asset URLs are correct in either case.
+Verified locally by serving the build under `/sarafinity/` in Chromium: no
+failed requests, no console errors.
+
+### App-only builds
+
+`vp build` emits the M0 spike harnesses alongside the app (see
+`build.rollupOptions.input` in `vite.config.ts`). The Pages deploy sets
+`APP_ONLY_BUILD=1`, which leaves them out of the Rollup input entirely — so the
+spike chunks are absent from `dist/assets/` too, not merely their HTML pages
+deleted afterwards. Local production builds are unaffected and still emit them.
+
+```bash
+APP_ONLY_BUILD=1 npm run build -- --base /sarafinity   # app shell only
+npm run build                                          # app + spike harnesses
+```
+
+Remove the variable and the `buildInputs()` branch when `spikes/` is deleted at
+M0 close (plan §13, M0-9).

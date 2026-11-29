@@ -29,6 +29,35 @@ function devHttps(): { readonly key: Buffer; readonly cert: Buffer } | undefined
 
 const https = devHttps();
 
+/**
+ * Rollup inputs for the build.
+ *
+ * `APP_ONLY_BUILD=1` builds the app shell alone and leaves the M0 spike
+ * harnesses out entirely. That is what the GitHub Pages deploy uses
+ * (`.github/workflows/deploy-pages.yml`): the spikes measure iPad behaviour,
+ * are throwaway, and must not be published. Omitting the inputs — rather than
+ * deleting `dist/spikes/` afterwards — keeps the spike chunks out of
+ * `dist/assets/` too, so nothing about them ships.
+ */
+function buildInputs(): Record<string, string> {
+  const root = import.meta.dirname;
+  const appInputs: Record<string, string> = { main: resolve(root, 'index.html') };
+  if (process.env['APP_ONLY_BUILD'] === '1') {
+    return appInputs;
+  }
+  return {
+    ...appInputs,
+    spikesIndex: resolve(root, 'spikes/index.html'),
+    spikeRaster: resolve(root, 'spikes/raster/index.html'),
+    spikeComposite: resolve(root, 'spikes/composite/index.html'),
+    spikeOpfs: resolve(root, 'spikes/opfs/index.html'),
+    spikeImport: resolve(root, 'spikes/import/index.html'),
+    spikePencil: resolve(root, 'spikes/pencil/index.html'),
+    spikeMemory: resolve(root, 'spikes/memory/index.html'),
+    spikePrint: resolve(root, 'spikes/print/index.html'),
+  };
+}
+
 export default defineConfig({
   plugins: [svelte()],
 
@@ -115,17 +144,7 @@ export default defineConfig({
   // the iPads over HTTPS. Delete the whole folder when M0 closes.
   build: {
     rollupOptions: {
-      input: {
-        main: resolve(import.meta.dirname, 'index.html'),
-        spikesIndex: resolve(import.meta.dirname, 'spikes/index.html'),
-        spikeRaster: resolve(import.meta.dirname, 'spikes/raster/index.html'),
-        spikeComposite: resolve(import.meta.dirname, 'spikes/composite/index.html'),
-        spikeOpfs: resolve(import.meta.dirname, 'spikes/opfs/index.html'),
-        spikeImport: resolve(import.meta.dirname, 'spikes/import/index.html'),
-        spikePencil: resolve(import.meta.dirname, 'spikes/pencil/index.html'),
-        spikeMemory: resolve(import.meta.dirname, 'spikes/memory/index.html'),
-        spikePrint: resolve(import.meta.dirname, 'spikes/print/index.html'),
-      },
+      input: buildInputs(),
     },
   },
 });
