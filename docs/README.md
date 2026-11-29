@@ -7,7 +7,7 @@
 | [TOOLING.md](TOOLING.md) | Verified commands for this checkout, toolchain versions, devcontainer, known gaps. | current (M0-1) |
 | [spikes.md](spikes.md) | M0 device-spike harnesses, why the recorded results are invalid, and what must be re-run. | **failed — M0-9 open** |
 | [adr/](adr/) | One decision per file; immutable once accepted. | current |
-| [../.devcontainer/README.md](../.devcontainer/README.md) | Devcontainer usage and host connection instructions. | current (M0-1) |
+| [../.devcontainer/README.md](../.devcontainer/README.md) | Devcontainer usage, Claude Code setup, and host connection instructions. | current (M1) |
 | [../AGENTS.md](../AGENTS.md) | Engineering rules for anyone changing this repo. | normative |
 | [../IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) | Product scope, budgets, milestones. | normative |
 
