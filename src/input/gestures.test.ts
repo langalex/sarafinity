@@ -60,6 +60,22 @@ describe('GestureRecognizer', () => {
     expect(new GestureRecognizer().apply(move(1, 10, 10)).kind).toBe('none');
   });
 
+  it('ignores a hover move, which is a pointer that never went down', () => {
+    // A mouse with no button pressed moves over the canvas all the time. That
+    // move is not a gesture: treating it as one pans the document whenever the
+    // cursor crosses the canvas.
+    const gestures = new GestureRecognizer();
+    const hover = gestures.apply({
+      id: 1,
+      xPx: 200,
+      yPx: 200,
+      pointerType: 'mouse',
+      isDown: false,
+    });
+    expect(hover.kind).toBe('none');
+    expect(gestures.pointerCount()).toBe(0);
+  });
+
   it('reports a pinch with scale and focal point for two pointers', () => {
     const gestures = new GestureRecognizer();
     gestures.apply(down(1, 100, 100));

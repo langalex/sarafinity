@@ -11,13 +11,16 @@ import type { CameraState } from '../camera/transform.ts';
 import { panByScreen, zoomToCursor } from '../camera/ops.ts';
 import { GestureRecognizer } from './gestures.ts';
 import { wheelToCameraCommand } from './wheel.ts';
-import { toPointerSample, toToolSample, toWheelInput } from './samples.ts';
+import {
+  isPointerDown,
+  toPointerSample,
+  toToolSample,
+  toWheelInput,
+  type PointerPhase,
+} from './samples.ts';
 import { applyGestureUpdate } from './apply.ts';
 import { KeyboardInput, keyToCommand, type KeyCommand } from './keyboard.ts';
 import type { ToolInputRouter } from './tool-input.ts';
-
-/** Which pointer event phase is being routed. */
-type PointerPhase = 'down' | 'move' | 'up';
 
 export interface InputHost {
   /** Current camera; read once per event, never cached across events. */
@@ -173,7 +176,7 @@ function createPointerRouter(
     // that never lifts, so the recognizer never reports zero and the tool is
     // never re-armed. The tool therefore vetoes *applying the camera update*,
     // not *tracking the pointer*.
-    const update = gestures.apply(toPointerSample(event, phase !== 'up'));
+    const update = gestures.apply(toPointerSample(event, phase));
     const router = tools?.router;
     const toolConsumed = router !== undefined && routeToTool(router, event, phase);
     if (phase === 'move' && !toolConsumed) {
@@ -195,7 +198,7 @@ function createPointerRouter(
 
 /** Forwards one pointer phase to the tool; true when the tool consumed it. */
 function routeToTool(router: ToolInputRouter, event: PointerEvent, phase: PointerPhase): boolean {
-  const sample = toToolSample(event, phase !== 'up', phase === 'move');
+  const sample = toToolSample(event, isPointerDown(event, phase), phase === 'move');
   if (phase === 'down') {
     return !router.pointerDown(sample);
   }
@@ -248,7 +251,8 @@ function createListeners(target: HTMLElement, host: InputHost, tools?: ToolSink)
       routePointer(event, 'up');
     },
     pointerCancel: (event) => {
-      tools?.router.pointerCancel();
+      // The id matters: a palm's cancellation must not void the pen's stroke.
+      tools?.router.pointerCancel(event.pointerId);
       gestures.cancel('pointercancel');
       if (target.hasPointerCapture(event.pointerId)) {
         target.releasePointerCapture(event.pointerId);
