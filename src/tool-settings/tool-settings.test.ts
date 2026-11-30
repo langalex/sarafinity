@@ -4,7 +4,7 @@ import {
   InMemorySettingsStorage,
   ToolSettingsStore,
   clampOpacity,
-  clampWidthWorld,
+  clampWidthPx,
   parseStoredSettings,
   type SettingsStorage,
 } from './tool-settings.ts';
@@ -33,14 +33,14 @@ class FlakyStorage implements SettingsStorage {
 
 describe('clamping tool settings', () => {
   it('keeps a width inside the usable range', () => {
-    expect(clampWidthWorld(3)).toBe(3);
-    expect(clampWidthWorld(0.1)).toBe(0.5);
-    expect(clampWidthWorld(1e6)).toBe(64);
+    expect(clampWidthPx(3)).toBe(3);
+    expect(clampWidthPx(0.1)).toBe(0.5);
+    expect(clampWidthPx(1e6)).toBe(64);
   });
 
   it('replaces a non-finite width with the default rather than propagating NaN', () => {
-    expect(clampWidthWorld(Number.NaN)).toBe(DEFAULT_TOOL_SETTINGS.pen.widthWorld);
-    expect(clampWidthWorld(Number.POSITIVE_INFINITY)).toBe(DEFAULT_TOOL_SETTINGS.pen.widthWorld);
+    expect(clampWidthPx(Number.NaN)).toBe(DEFAULT_TOOL_SETTINGS.pen.widthPx);
+    expect(clampWidthPx(Number.POSITIVE_INFINITY)).toBe(DEFAULT_TOOL_SETTINGS.pen.widthPx);
   });
 
   it('keeps opacity inside (0, 1]', () => {
@@ -73,7 +73,7 @@ describe('the tool settings store', () => {
     store.setOpacity('pen', 0.4);
     expect(store.pen()).toEqual({
       colorHex: '#F5C518',
-      widthWorld: 8,
+      widthPx: 8,
       opacity: 0.4,
       preset: 'ink',
     });
@@ -83,7 +83,7 @@ describe('the tool settings store', () => {
     const store = new ToolSettingsStore(new InMemorySettingsStorage());
     store.setWidth('pen', -5);
     store.setOpacity('pen', 9);
-    expect(store.pen().widthWorld).toBe(0.5);
+    expect(store.pen().widthPx).toBe(0.5);
     expect(store.pen().opacity).toBe(1);
   });
 
@@ -111,7 +111,7 @@ describe('the tool settings store', () => {
     const second = new ToolSettingsStore(storage);
     expect(second.pen()).toEqual({
       colorHex: '#9FD8C8',
-      widthWorld: 12,
+      widthPx: 12,
       opacity: 0.65,
       preset: 'ink',
     });
@@ -144,17 +144,17 @@ describe('the tool settings store', () => {
     const storage = new FlakyStorage();
     storage.seed(
       JSON.stringify({
-        version: 1,
+        version: 2,
         activeTool: 'eraser',
-        pen: { colorHex: 'not-a-colour', widthWorld: 6, opacity: 0.5 },
-        eraser: { colorHex: '#F5C518', widthWorld: 20, opacity: 1 },
+        pen: { colorHex: 'not-a-colour', widthPx: 6, opacity: 0.5 },
+        eraser: { colorHex: '#F5C518', widthPx: 20, opacity: 1 },
         recents: ['#123456', 'garbage'],
       }),
     );
     const store = new ToolSettingsStore(storage);
     // The invalid colour falls back; the valid width and opacity are kept.
     expect(store.pen().colorHex).toBe(DEFAULT_TOOL_SETTINGS.pen.colorHex);
-    expect(store.pen().widthWorld).toBe(6);
+    expect(store.pen().widthPx).toBe(6);
     expect(store.pen().opacity).toBe(0.5);
     expect(store.eraser().colorHex).toBe('#F5C518');
     expect(store.activeTool()).toBe('eraser');
@@ -191,7 +191,7 @@ describe('the tool settings store', () => {
       changes += 1;
     });
     store.setColor('pen', store.pen().colorHex);
-    store.setWidth('pen', store.pen().widthWorld);
+    store.setWidth('pen', store.pen().widthPx);
     expect(changes).toBe(0);
   });
 });
@@ -224,5 +224,25 @@ describe('parsing stored settings', () => {
     const second = parseStoredSettings(null);
     expect(first).not.toBe(second);
     expect(first.pen).not.toBe(second.pen);
+  });
+
+  it('reads a v1 blob, whose width was stored in world units, into screen-space width', () => {
+    // v1 stored `widthWorld`, meaning world units. A world unit was one CSS
+    // pixel at 100% zoom, so the numeric value migrates unchanged; only the
+    // field name changed, because the width is now interpreted on screen.
+    const v1 = parseStoredSettings(
+      JSON.stringify({
+        version: 1,
+        pen: { colorHex: '#2B6CB0', widthWorld: 6, opacity: 0.8, preset: 'pencil' },
+      }),
+    );
+    expect(v1.pen).toEqual({ colorHex: '#2B6CB0', widthPx: 6, opacity: 0.8, preset: 'pencil' });
+  });
+
+  it('prefers a v2 widthPx over a leftover v1 widthWorld field', () => {
+    const parsed = parseStoredSettings(
+      JSON.stringify({ version: 2, pen: { widthWorld: 50, widthPx: 9 } }),
+    );
+    expect(parsed.pen.widthPx).toBe(9);
   });
 });
