@@ -119,13 +119,9 @@ interface NormalState {
  * @throws RangeError when the point array is unpaired or the width is unusable.
  */
 export function buildOutline(options: OutlineOptions): number[] {
-  const { points, widthWorld, pressures, pressureFloor, taper } = options;
-  if (points.length % 2 !== 0) {
-    throw new RangeError(`outline: points must be x,y pairs, got length ${String(points.length)}`);
-  }
-  if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
-    throw new RangeError(`outline: widthWorld must be positive, got ${String(widthWorld)}`);
-  }
+  const { points, widthWorld, pressures, taper } = options;
+  assertValidPointPairs(points.length);
+  assertValidWidth(widthWorld);
   const cap = readCap(options.cap);
   if (taper !== undefined) {
     assertValidTaper(taper);
@@ -135,7 +131,19 @@ export function buildOutline(options: OutlineOptions): number[] {
     return [];
   }
   assertPressureCount(pressures, pointCount);
+  const { left, right } = buildRims(options, pointCount);
+  return assemblePolygon(left, right, cap);
+}
 
+/**
+ * Offsets the centreline into the left and right rims the polygon is built from.
+ *
+ * Split from {@link buildOutline} to stay inside the AGENTS.md §6 complexity
+ * limit: the per-vertex arithmetic is the one loop worth naming, and the polygon
+ * assembly below reads better without it inline.
+ */
+function buildRims(options: OutlineOptions, pointCount: number): { left: Vec[]; right: Vec[] } {
+  const { points, widthWorld, pressures, pressureFloor, taper } = options;
   const left: Vec[] = [];
   const right: Vec[] = [];
   const state: NormalState = { last: undefined };
@@ -149,20 +157,24 @@ export function buildOutline(options: OutlineOptions): number[] {
     left.push({ x: point.x + normal.x * half, y: point.y + normal.y * half });
     right.push({ x: point.x - normal.x * half, y: point.y - normal.y * half });
   }
+  return { left, right };
+}
 
+/**
+ * Walks the left rim forward and the right rim backward into a closed polygon,
+ * adding a round cap at each end when asked and repeating the first vertex.
+ *
+ * The walk order is the winding: forward-left then backward-right is
+ * counter-clockwise, and the caps rely on that to bulge away from the stroke
+ * (see {@link appendCap}).
+ */
+function assemblePolygon(left: readonly Vec[], right: readonly Vec[], cap: CapStyle): number[] {
   const polygon: number[] = [];
-  for (const vertex of left) {
-    polygon.push(vertex.x, vertex.y);
-  }
+  appendForward(polygon, left);
   if (cap === 'round') {
     appendCap(polygon, left[left.length - 1], right[right.length - 1]);
   }
-  for (let index = right.length - 1; index >= 0; index -= 1) {
-    const vertex = right[index];
-    if (vertex !== undefined) {
-      polygon.push(vertex.x, vertex.y);
-    }
-  }
+  appendBackward(polygon, right);
   if (cap === 'round') {
     appendCap(polygon, right[0], left[0]);
   }
@@ -173,6 +185,37 @@ export function buildOutline(options: OutlineOptions): number[] {
     polygon.push(first.x, first.y);
   }
   return polygon;
+}
+
+/** Appends vertices in storage order. */
+function appendForward(polygon: number[], vertices: readonly Vec[]): void {
+  for (const vertex of vertices) {
+    polygon.push(vertex.x, vertex.y);
+  }
+}
+
+/** Appends vertices in reverse order, for the right rim's return leg. */
+function appendBackward(polygon: number[], vertices: readonly Vec[]): void {
+  for (let index = vertices.length - 1; index >= 0; index -= 1) {
+    const vertex = vertices[index];
+    if (vertex !== undefined) {
+      polygon.push(vertex.x, vertex.y);
+    }
+  }
+}
+
+/** Throws when the flat centreline is not a whole number of x,y pairs. */
+function assertValidPointPairs(length: number): void {
+  if (length % 2 !== 0) {
+    throw new RangeError(`outline: points must be x,y pairs, got length ${String(length)}`);
+  }
+}
+
+/** Throws when the stroke width is not a usable positive number. */
+function assertValidWidth(widthWorld: number): void {
+  if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
+    throw new RangeError(`outline: widthWorld must be positive, got ${String(widthWorld)}`);
+  }
 }
 
 /**
