@@ -29,6 +29,10 @@ container creation, so a new pin takes effect either by recreating the container
 (`devcontainer up --rebuild`) or by running `bash .devcontainer/setup-claude.sh`
 inside an existing one.
 
+The committed `.claude/settings.json` turns off AI attribution trailers on
+commits and PRs (AGENTS.md §2.3). It applies to every Claude Code session in
+this checkout, including the container's.
+
 ## Connect from the host
 
 The container daemon is published to the host as **`127.0.0.1:6768`**. Register
