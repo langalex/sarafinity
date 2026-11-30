@@ -63,12 +63,7 @@ Rules that follow from this:
 
 - Branches: `m2-6-pen-outline`, `fix/tile-seam-at-120hz`, `docs/adr-0007-async-worker-raster`.
 - **Conventional Commits**, with a module scope: `feat(render): add ancestor fallback for missing tiles`, `fix(persist): recover journal when footer CRC fails`, `test(scene): cover undo bound eviction`.
-- End every commit message with the repository trailer:
-
-  ```
-  Co-Authored-By: Claude Code <noreply@anthropic.com>
-  ```
-
+- Commit messages carry no AI attribution trailers (`Co-Authored-By`, `Generated with`, session links); the author is the human who committed the work.
 - Keep commits reviewable: one logical change, tests included. Do not reformat unrelated files.
 - PR description MUST contain: what/why, the milestone task ID, **test evidence** (names of the tests that prove it), a note on which docs were updated, and — for anything touching `render/`, `persist/`, or `input/` — **before/after perf numbers on R1** (plan §15).
 - Never force-push a branch under review without saying so. Never commit secrets, `.env` files, or device credentials.
