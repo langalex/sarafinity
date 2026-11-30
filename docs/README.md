@@ -2,8 +2,9 @@
 
 | Document | What it covers | Status |
 |---|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | What the code does today: modules, data flow, dependency direction, glossary. | current (M2 in progress) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | What the code does today: modules, data flow, dependency direction, glossary. | current (M2 drawing + M4 persistence) |
 | [RENDERING.md](RENDERING.md) | Tile/LOD pipeline, cache, compositing, raster budget, scene rasterization, invalidation, overlay, and what is not built yet. | current (M2) |
+| [FORMAT.md](FORMAT.md) | **Normative** `.srfn` byte layout: header, footer, manifest, bucket chunks, journal framing, checksums, versioning. | current (M4, format v1) |
 | [TOOLING.md](TOOLING.md) | Verified commands for this checkout, toolchain versions, devcontainer, known gaps. | current (M0-1) |
 | [spikes.md](spikes.md) | M0 device-spike harnesses, why the recorded results are invalid, and what must be re-run. | **failed — M0-9 open** |
 | [adr/](adr/) | One decision per file; immutable once accepted. | current |
@@ -11,5 +12,5 @@
 | [../AGENTS.md](../AGENTS.md) | Engineering rules for anyone changing this repo. | normative |
 | [../IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) | Product scope, budgets, milestones. | normative |
 
-Planned, not yet written: `FORMAT.md` (M4-1), `PERFORMANCE.md` (needs real
-device numbers), `TESTING.md`, `DEVICES.md`, `DESIGN.md`.
+Planned, not yet written: `PERFORMANCE.md` (needs real device numbers),
+`TESTING.md`, `DEVICES.md`, `DESIGN.md`.

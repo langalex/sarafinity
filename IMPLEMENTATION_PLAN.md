@@ -106,7 +106,7 @@ If the product requirement is literally “zero softness even during a pinch ges
 | Spatial index | In-memory **R-tree (rbush)** + persistent **cell → object directory** | Fast viewport queries; persistent grid enables lazy loading without reading the whole file | Quadtree; benchmark both only if rbush shows up in profiles |
 | Tiles | **World-aligned LOD pyramid**, 512 device-pixel tiles, LRU cache | Panning blits bitmaps; LOD bounds bitmap resolution; world-aligned avoids re-raster on every pan | Screen-space tiles (re-raster constantly — rejected) |
 | Threading | Main thread: input, camera, compositing. Workers: file I/O, parsing, optional tile raster | Keeps input latency low; Safari-safe without SharedArrayBuffer | Document worker owning scene + raster (Figma-style) if main-thread raster misses budgets |
-| Persistence | Custom append-only binary `.srfn`, footer/trailer index, journal + checkpoint | Fast open, crash safety, cheap appends, and full control over lazy loading | SQLite/WASM on OPFS (journal/transactions for free, but bigger binary + format lock-in); revisit if format code becomes a time sink |
+| Persistence | Custom append-only binary `.srfn`, fixed footer + summary index, journal + checkpoint (ADR 0008) | Fast open, crash safety, cheap appends, and full control over lazy loading | SQLite/WASM on OPFS (journal/transactions for free, but bigger binary + format lock-in); revisit if format code becomes a time sink |
 | File access | **OPFS-first** via worker `FileSystemSyncAccessHandle`; File System Access API only as desktop Chromium enhancement | `showSaveFilePicker` does not exist on iPad Safari; OPFS does | Native wrapper for direct Files/iCloud access |
 | Print export | **Dedicated tiled high-DPI render pass → PDF (vector paths + embedded fonts) and raster fallback** | Print quality demands vector-accurate output at 300–600 DPI, far beyond screen LODs | Screenshot-based print (rejected: pixelated at print DPI) |
 | Text editing | DOM `<textarea>` overlay; text remains a vector model object | Real input handling, IME, selection, caret for free | Custom canvas caret (rejected for v1) |
@@ -922,18 +922,25 @@ Goal: draw crisp pen strokes that commit into tiles; undo; eraser.
 
 Goal: real documents that survive reloads and open fast. **Build the format early enough to dogfood.**
 
-- [ ] M4-1 Write `docs/FORMAT.md`: byte layout, chunk types, CRC, versioning, forward/backward compatibility rules.
-- [ ] M4-2 Codec (TS): encode/decode header, footer, index, bucket summary table; round-trip + fuzz tests (no Rust yet; keep codec behind an interface).
-- [ ] M4-3 Working store in memory → sector/bucket assignment; geometry SoA encoding; style/font/string dedup tables.
-- [ ] M4-4 `io.worker.ts` with OPFS sync handle: create/open/read-range/append/flush/truncate/close; `persist()` call; storage quota UI.
-- [ ] M4-5 Open path: header → footer → index → summaries → visible-bucket hydration → first paint; preview PNG fast path; cached-tile fast path. **Measure against §9.3 budgets.**
-- [ ] M4-6 Journal: record framing, seq/LSN, debounced flush, visibilitychange/pagehide flush; replay on open; recovered-changes notice.
-- [ ] M4-7 Checkpoint/compaction in worker with atomic OPFS replace; idle triggers; progress + cancellation; crash-safety tests.
-- [ ] M4-8 Dirty-tile cache stored in the container (optional section), revision-keyed, validated with CRC; stale-cache fallback.
-- [ ] M4-9 Import (streamed copy into OPFS) and Export (compacted copy, share/download with progress); recovery export for corrupt files.
-- [ ] M4-10 File System Access path for desktop Chromium: picker, persisted handle in IndexedDB, permission re-request; keep OPFS as the universal path.
-- [ ] M4-11 Multi-tab locking (Web Locks + heartbeat) and lifecycle flush.
-- [ ] M4-12 Perf: cold open / cached reopen / checkpoint benchmarks at 10/100/500MB; profile and iterate to budget.
+*Status: the format, journal, autosave, and OPFS worker are in place and a
+document survives a reload end to end (proven by the persistence e2e). Fast open
+via lazy bucket hydration, the tile-cache section, import/export, File System
+Access, multi-tab locking, and the perf benchmarks are not built. Exit criteria
+(open budgets on device, kill-tab recovery, 500 MB edits) are **not met** —
+nothing has run on hardware, and M0-9 remains open.*
+
+- [x] M4-1 Write `docs/FORMAT.md`: byte layout, chunk types, CRC, versioning, forward/backward compatibility rules. *(Written for format v1; it is the normative source for the codec.)*
+- [~] M4-2 Codec (TS): encode/decode header, footer, index, bucket summary table; round-trip + fuzz tests (no Rust yet; keep codec behind an interface). *(`src/persist/format/`: header, footer, manifest, bucketed object chunks, summary table, framed journal. Round-trip property tests and an exhaustive truncation/bit-flip/absurd-length fuzz suite pass. **No codec interface seam and no compression**: the format is one TS module, compression is reserved by the frame's flags byte but not implemented.*)
+- [~] M4-3 Working store in memory → sector/bucket assignment; geometry SoA encoding; style/font/string dedup tables. *(Buckets are assigned by bbox centre on a 4096-unit grid; geometry is written as the stroke's SoA arrays; the style table is in the manifest. **Font and string tables do not exist** — text is M3 and not built.)*
+- [~] M4-4 `io.worker.ts` with OPFS sync handle: create/open/read-range/append/flush/truncate/close; `persist()` call; storage quota UI. *(`create`, `open`, range `read`, `append`, `write-at`, `truncate`, `close`, `exists`, `delete`, `list`, `persist`, `estimate` are implemented over a worker-held sync handle, with validated messages and typed failures. **`persist()` is never called by the app yet**, and there is **no storage quota UI**.*)
+- [~] M4-5 Open path: header → footer → index → summaries → visible-bucket hydration → first paint; preview PNG fast path; cached-tile fast path. **Measure against §9.3 budgets.** *(`openContainerIndex` reads only header, meta, footer, and summaries; `readBucketObjects` hydrates one bucket. **The app does not yet use the lazy path** — it reads the whole file and hydrates every bucket — and there is no preview PNG or cached-tile fast path. No open budget has been measured.*)
+- [~] M4-6 Journal: record framing, seq/LSN, debounced flush, visibilitychange/pagehide flush; replay on open; recovered-changes notice. *(Framing, LSN, 400 ms debounced flush, `visibilitychange`/`pagehide` flush, replay on open, torn-tail repair, and a one-time recovered-edit count are implemented and tested. **The recovered-changes notice has no UI yet** — the count is exposed and unshown.)*
+- [~] M4-7 Checkpoint/compaction in worker with atomic OPFS replace; idle triggers; progress + cancellation; crash-safety tests. *(`DocumentStore.checkpoint` writes a temp file and copies it over the target, with a crash-safety test proving the original survives a failed checkpoint. **No idle trigger, no progress, no cancellation**, and the replace is a copy, not an atomic OPFS move — the protocol has no `move` operation.*)
+- [ ] M4-8 Dirty-tile cache stored in the container (optional section), revision-keyed, validated with CRC; stale-cache fallback. *(Not started.)*
+- [ ] M4-9 Import (streamed copy into OPFS) and Export (compacted copy, share/download with progress); recovery export for corrupt files. *(Not started; the format's recoverable-error classification exists for the eventual recovery export.)*
+- [ ] M4-10 File System Access path for desktop Chromium: picker, persisted handle in IndexedDB, permission re-request; keep OPFS as the universal path. *(Not started.)*
+- [~] M4-11 Multi-tab locking (Web Locks + heartbeat) and lifecycle flush. *(Lifecycle flush on `visibilitychange`/`pagehide` is implemented. **Web Locks and the heartbeat are not**; a second tab will open the same document and can conflict, and the platform's `STORAGE_LOCKED` error is surfaced but not handled as a take-over flow.)*
+- [ ] M4-12 Perf: cold open / cached reopen / checkpoint benchmarks at 10/100/500MB; profile and iterate to budget. *(Not run; no on-device numbers exist, consistent with M0-9 being open.)*
 
 **Exit:** all §9.3 and §2.1 open budgets met on iPad; kill-tab tests recover all but the last ≤500 ms; 500MB doc edits don't spike frames; fuzz suite green.
 

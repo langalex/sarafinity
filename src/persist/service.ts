@@ -1,0 +1,233 @@
+/**
+ * The autosave policy (plan §9.4, M4-6).
+ *
+ * This is deliberately *policy only*: it owns the debounce, the retry-on-failure
+ * buffer, the checkpoint trigger, and the recovered-edits counter. It does not
+ * own storage, bytes, or a worker — it hands a sink a description of what to
+ * write and lets that sink do the I/O. That split is what lets the policy be
+ * tested on a fake clock with no browser, and lets the app swap a worker sink
+ * for an in-memory one.
+ *
+ * The rules, all from the plan:
+ *
+ * - **Debounce 250–500 ms after the last edit.** A pending edit means a later
+ *   edit resets the timer, so a continuous stroke produces one append at the
+ *   end of the burst rather than one per sample.
+ * - **Never block the frame.** `record` only appends to a buffer; `poll` is
+ *   called from the frame body and starts a write when the window has elapsed.
+ * - **A failed write loses nothing.** The records go back into the buffer, so
+ *   the next flush retries them and the persisted LSN does not advance.
+ * - **Compaction is idle-triggered.** `needsCheckpoint` answers "is the journal
+ *   large enough or long enough to warrant a checkpoint?"; the caller decides
+ *   when the app is idle enough to run it.
+ */
+
+import type { SceneOp } from '../scene/index.ts';
+import type { JournalBuffer } from './journal/journal-buffer.ts';
+
+/** What the sink is asked to write. */
+export interface SinkWrite {
+  readonly kind: 'append-journal';
+  /** Framed journal records. */
+  readonly bytes: Uint8Array;
+  /** The LSN of the last record in `bytes`, for the new footer. */
+  readonly journalLsn: number;
+}
+
+/** The I/O the service drives; the app supplies a worker-backed one. */
+export interface PersistenceSink {
+  /**
+   * Appends journal bytes and rewrites the footer/pointer.
+   *
+   * @returns A promise that resolves when the bytes are durable, or rejects on a
+   *   storage failure.
+   */
+  write(write: SinkWrite): Promise<void>;
+}
+
+export interface PersistenceServiceOptions {
+  readonly sink: PersistenceSink;
+  readonly journal: JournalBuffer;
+  /** Injected clock (AGENTS.md §6); the frame timestamp or `performance.now`. */
+  readonly now: () => number;
+  /** Edit-to-persist window; plan §9.4 says 250–500 ms. Defaults to 400. */
+  readonly debounceMs?: number;
+}
+
+/** Default debounce, in the middle of the plan's 250–500 ms window. */
+const DEFAULT_DEBOUNCE_MS = 400;
+
+/**
+ * The autosave controller.
+ *
+ * One instance per open document. `record` is called from the store's edit
+ * observer, `poll` from the frame body (and from lifecycle hooks), and nothing
+ * here touches a canvas or a scene.
+ */
+export class PersistenceService {
+  private readonly sink: PersistenceSink;
+  private readonly journal: JournalBuffer;
+  private readonly now: () => number;
+  private readonly debounceMs: number;
+  private lastEditAtMs: number | undefined;
+  private durableLsn: number;
+  private inFlight = false;
+  /** The write currently running, for a caller that wants to await it. */
+  private inFlightPromise: Promise<void> | undefined;
+  private lastErrorValue: string | undefined;
+  private recoveredEdits = 0;
+
+  constructor(options: PersistenceServiceOptions) {
+    this.sink = options.sink;
+    this.journal = options.journal;
+    this.now = options.now;
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.durableLsn = options.journal.highestLsn();
+  }
+
+  /**
+   * Queues an edit for the next flush.
+   *
+   * Allocation is one small object per edit, which is acceptable on the commit
+   * path (not the per-frame path); the frame body only calls {@link poll}.
+   *
+   * @param op - The mutation the store just accepted.
+   * @returns The LSN assigned to the record.
+   */
+  record(op: SceneOp): number {
+    const sequence = this.journal.append(op);
+    this.lastEditAtMs = this.now();
+    return sequence;
+  }
+
+  /**
+   * Starts a write if the debounce has elapsed. Called once per frame.
+   *
+   * @returns The number of writes started: 0 or 1.
+   */
+  poll(): number {
+    if (this.inFlight || this.journal.isEmpty() || this.lastEditAtMs === undefined) {
+      return 0;
+    }
+    if (this.now() - this.lastEditAtMs < this.debounceMs) {
+      return 0;
+    }
+    this.inFlightPromise = this.startWrite();
+    return 1;
+  }
+
+  /**
+   * The write `poll` most recently started, so a caller can await it.
+   *
+   * `poll` cannot return a promise without putting the I/O in the frame body's
+   * path; this exposes the same work for a teardown or a test to await instead.
+   *
+   * @returns The current write, or `undefined` when none is in flight.
+   */
+  currentWrite(): Promise<void> | undefined {
+    return this.inFlightPromise;
+  }
+
+  /**
+   * Writes immediately, ignoring the debounce.
+   *
+   * Used on `visibilitychange → hidden` and `pagehide` (plan §9.8), and by a
+   * test. Awaiting it is safe: it performs no work beyond the sink's promise.
+   *
+   * @returns A promise that settles when the write is done or has failed.
+   */
+  async flush(): Promise<void> {
+    if (this.journal.isEmpty()) {
+      return;
+    }
+    await this.startWrite();
+  }
+
+  /** True while a write is outstanding; the frame body can skip polling. */
+  isWriting(): boolean {
+    return this.inFlight;
+  }
+
+  /** The highest LSN known to be durable. */
+  persistedLsn(): number {
+    return this.durableLsn;
+  }
+
+  /** The last write failure's message, for the user-facing save indicator. */
+  lastError(): string | undefined {
+    return this.lastErrorValue;
+  }
+
+  /**
+   * Whether the journal has grown enough to warrant a checkpoint.
+   *
+   * Both bounds from the plan §9.5: journal bytes, and record count. Either
+   * tripping is enough; the caller runs the checkpoint when the app is idle.
+   *
+   * @param maxBytes - Byte budget for the journal region.
+   * @param maxRecords - Record budget; defaults to plan §9.5's 10 000.
+   * @returns True when a checkpoint should run.
+   */
+  needsCheckpoint(maxBytes: number, maxRecords = 10_000): boolean {
+    if (this.journal.isEmpty()) {
+      return false;
+    }
+    return this.journal.appendedBytes >= maxBytes || this.journal.pendingCount() >= maxRecords;
+  }
+
+  /**
+   * Notes edits recovered on open, for a one-time notice (plan §9.8).
+   *
+   * @param count - Records replayed from the journal.
+   */
+  noteRecovered(count: number): void {
+    this.recoveredEdits += count;
+  }
+
+  /**
+   * Returns and clears the recovered-edit count.
+   *
+   * @returns The number of replayed edits since the last call; 0 when none, so
+   *   the caller shows the notice once.
+   */
+  takeRecoveryNotice(): number {
+    const count = this.recoveredEdits;
+    this.recoveredEdits = 0;
+    return count;
+  }
+
+  /**
+   * Takes the pending bytes and writes them.
+   *
+   * On failure the records are put back, so nothing is lost; the persisted LSN
+   * does not advance until the sink resolves. `take()` clears the buffer, so a
+   * re-append must not double-count: the restored bytes are re-framed from the
+   * same ops, which is why the buffer exposes `restore` rather than a raw
+   * byte append.
+   */
+  private async startWrite(): Promise<void> {
+    const snapshot = this.journal.take();
+    if (snapshot.bytes.byteLength === 0) {
+      return;
+    }
+    this.inFlight = true;
+    try {
+      await this.sink.write({
+        kind: 'append-journal',
+        bytes: snapshot.bytes,
+        journalLsn: snapshot.journalLsn,
+      });
+      this.durableLsn = snapshot.journalLsn;
+      this.lastEditAtMs = undefined;
+      this.lastErrorValue = undefined;
+    } catch (error) {
+      // The buffer was drained by `take`; put the same records back so the next
+      // flush retries them under their original LSNs.
+      this.journal.restore(snapshot.records);
+      this.lastErrorValue = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.inFlight = false;
+      this.inFlightPromise = undefined;
+    }
+  }
+}
