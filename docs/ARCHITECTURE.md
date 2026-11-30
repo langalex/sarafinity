@@ -29,6 +29,9 @@ bench, and:
   write the active tool's colour through `tool-settings`.
 - **ADR 0007** — the document canvas is paper white, so the plan's default black
   ink is visible on first launch.
+- **ADR 0008** — the stroke width is a screen-space size (`widthPx`), converted
+  to world units at the commit-time zoom, so a stroke looks the same thickness
+  under the pen whether the user is zoomed in or out.
 
 **What draws today:** the default app is the pen on an empty canvas. A pointer
 drag commits a stroke, which invalidates its tiles and rasterizes into the shared
@@ -261,6 +264,12 @@ camera; `attach.ts` wires listeners.
 - **Switching tools cancels the stroke in progress**, because that gesture
   belongs to the tool that started it; committing it as the new tool would be a
   surprise, and the eraser would otherwise inherit half a pen stroke.
+- **The width is resolved once per gesture and never re-resolved mid-stroke.**
+  The style now depends on the camera zoom (ADR 0008), so `activeStyle` — which
+  the frame body calls every frame for the overlay — returns the stroke's own
+  style while one is in flight instead of re-reading the settings. Otherwise a
+  zoom would produce a new style id and `setStyleId` would cancel the ink under
+  the pen.
 
 ### `src/perf/` — instrumentation
 
@@ -316,6 +325,11 @@ a tool router for input and a `DrawingSession` for the frame body. Its rules:
   region — caught by `drawing-undo-invalidation.test.ts`.
 - **An erase is invalidated the same way a commit is**: the removed strokes' bbox
   at the ideal LOD plus its cached ancestors (ADR 0004).
+- **The tool's screen-space width becomes a world width here.** `createStyleResolver`
+  divides `ToolSettings.widthPx` by the camera zoom when it interns the style
+  (ADR 0008). This is the one place with both the settings and the camera; `scene`
+  stays zoom-agnostic, and the committed stroke keeps the world width the gesture
+  implied.
 
 The **pan filler** rasterizes visible tiles that are not resident: a revealed tile
 has never been drawn, so it is not dirty, it is simply absent. Dirty tiles are
@@ -458,6 +472,7 @@ Two directions are worth naming because they are one step away from a cycle:
 | Term | Meaning |
 |---|---|
 | **World units** | Document space; 1 unit ≈ 1 pt at 100% zoom. |
+| **`widthPx`** | A tool's width setting, in CSS pixels — the on-screen thickness the user wants. Converted to world units at commit zoom (ADR 0008). |
 | **LOD** | Level of detail; a power-of-two tile resolution level. |
 | **Tile** | 512×512 device-pixel cached render of a world-aligned region. |
 | **Dirty bbox** | World rect invalidated by an edit; source of tile invalidation. |
