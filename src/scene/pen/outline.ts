@@ -11,7 +11,7 @@
  * fan, which keeps the segment count bounded per stroke (§7.1 "keep the segment
  * count LOD-aware").
  *
- * Three details that decide whether the result looks like ink or like a bug:
+ * Four details that decide whether the result looks like ink or like a bug:
  *
  * - **Width comes from pressure per point**, not per stroke, so the outline has
  *   to be built against a variable half-width at each vertex. Using the mean
@@ -25,7 +25,20 @@
  *   held still reports many identical samples; a 0/0 normal is `NaN`, and one
  *   `NaN` vertex makes the whole path invisible. Those segments reuse the last
  *   good normal.
+ * - **Caps and end taper are separate modules.** {@link CapStyle} and
+ *   {@link TaperOptions} come from `pen/taper.ts`; this file consumes them so its
+ *   own arithmetic stays readable and inside the size limit.
  */
+
+import {
+  assertValidTaper,
+  isCapStyle,
+  taperFactorAt,
+  type CapStyle,
+  type TaperOptions,
+} from './taper.ts';
+
+export type { CapStyle, TaperOptions } from './taper.ts';
 
 /**
  * Default minimum fraction of the base width a zero-pressure point keeps.
@@ -79,6 +92,10 @@ export interface OutlineOptions {
   readonly pressures?: readonly number[];
   /** Preset pressure floor (M2-10); see {@link widthAt}. */
   readonly pressureFloor?: number;
+  /** How the ends are closed; round by default (M2-6). */
+  readonly cap?: CapStyle;
+  /** Optional end taper, multiplying with pressure (M2-6). */
+  readonly taper?: TaperOptions;
 }
 
 /** A 2D vector; module-local so no intermediate object escapes. */
@@ -102,12 +119,16 @@ interface NormalState {
  * @throws RangeError when the point array is unpaired or the width is unusable.
  */
 export function buildOutline(options: OutlineOptions): number[] {
-  const { points, widthWorld, pressures, pressureFloor } = options;
+  const { points, widthWorld, pressures, pressureFloor, taper } = options;
   if (points.length % 2 !== 0) {
     throw new RangeError(`outline: points must be x,y pairs, got length ${String(points.length)}`);
   }
   if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
     throw new RangeError(`outline: widthWorld must be positive, got ${String(widthWorld)}`);
+  }
+  const cap = readCap(options.cap);
+  if (taper !== undefined) {
+    assertValidTaper(taper);
   }
   const pointCount = points.length / 2;
   if (pointCount < 2) {
@@ -121,7 +142,10 @@ export function buildOutline(options: OutlineOptions): number[] {
   for (let index = 0; index < pointCount; index += 1) {
     const point = readPoint(points, index);
     const normal = normalAt(points, pointCount, index, state);
-    const half = widthAt(widthWorld, pressures?.[index], pressureFloor) / 2;
+    // Pressure and the end taper multiply: a light-pressure stroke that also has
+    // an explicit taper narrows by both, rather than one replacing the other.
+    const taperFactor = taper === undefined ? 1 : taperFactorAt(index, pointCount, taper);
+    const half = (widthAt(widthWorld, pressures?.[index], pressureFloor) * taperFactor) / 2;
     left.push({ x: point.x + normal.x * half, y: point.y + normal.y * half });
     right.push({ x: point.x - normal.x * half, y: point.y - normal.y * half });
   }
@@ -130,14 +154,18 @@ export function buildOutline(options: OutlineOptions): number[] {
   for (const vertex of left) {
     polygon.push(vertex.x, vertex.y);
   }
-  appendCap(polygon, left[left.length - 1], right[right.length - 1]);
+  if (cap === 'round') {
+    appendCap(polygon, left[left.length - 1], right[right.length - 1]);
+  }
   for (let index = right.length - 1; index >= 0; index -= 1) {
     const vertex = right[index];
     if (vertex !== undefined) {
       polygon.push(vertex.x, vertex.y);
     }
   }
-  appendCap(polygon, right[0], left[0]);
+  if (cap === 'round') {
+    appendCap(polygon, right[0], left[0]);
+  }
   // Repeat the first vertex so the polygon is explicitly closed: `fill()` closes
   // implicitly, but a `stroke()` for debugging and the print path do not.
   const first = left[0];
@@ -164,6 +192,17 @@ function assertPressureCount(pressures: readonly number[] | undefined, pointCoun
       `outline: pressures must have one value per point, got ${String(pressures.length)} for ${String(pointCount)}`,
     );
   }
+}
+
+/** Reads and validates a cap style, defaulting to round. */
+function readCap(cap: CapStyle | undefined): CapStyle {
+  if (cap === undefined) {
+    return 'round';
+  }
+  if (!isCapStyle(cap)) {
+    throw new RangeError(`outline: unknown cap style ${String(cap)}`);
+  }
+  return cap;
 }
 
 /** Reads point `index` from a flat pair array. */
@@ -250,16 +289,42 @@ function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined
   }
   const startAngle = Math.atan2(from.y - centerY, from.x - centerX);
   const endAngle = Math.atan2(to.y - centerY, to.x - centerX);
-  // Take the short way round; the rim points are a semicircle apart at most.
-  let sweep = endAngle - startAngle;
-  while (sweep > Math.PI) {
-    sweep -= Math.PI * 2;
-  }
-  while (sweep < -Math.PI) {
-    sweep += Math.PI * 2;
-  }
+  // The rim points are a semicircle apart, so which way round the fan goes is a
+  // 50/50 choice that floating point must not make. Going the "short way" is
+  // ambiguous at exactly π and, in practice, picked the wrong half at the start
+  // cap: the stroke's begin cap bulged *into* the stroke and its end cap bulged
+  // out, an asymmetry invisible on a long stroke and obvious on a short one.
+  //
+  // A cap must bulge **away from the stroke**. Walking the left rim forward and
+  // the right rim backward means the polygon's own winding decides it, and the
+  // bulge is always the positive rotation from `from` to `to` in a
+  // counter-clockwise outline — i.e. the fan follows `+sweep`, not `|sweep|`.
+  const sweep = normaliseSweep(endAngle - startAngle);
   for (let step = 1; step < CAP_SEGMENTS; step += 1) {
     const angle = startAngle + (sweep * step) / CAP_SEGMENTS;
     polygon.push(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius);
   }
+}
+
+/**
+ * Normalises an angle delta to the half-turn that is not a fold-back.
+ *
+ * A cap spans exactly π of arc. Floating point can hand back `+π`, `−π`, or
+ * `π ± ε` for the same geometric configuration, and the two signs are visibly
+ * different caps. Mapping to `[-π, π)` and then *preferring the positive*
+ * half-turn makes the choice deterministic: the fan always sweeps counter-clockwise
+ * from the first rim point, which is the half that protrudes past the stroke's
+ * end.
+ *
+ * @param delta - `endAngle − startAngle`, in radians.
+ * @returns A sweep in `(0, π]` for a cap, or the nearest non-zero equivalent.
+ */
+function normaliseSweep(delta: number): number {
+  let sweep = delta % (Math.PI * 2);
+  if (sweep <= 0) {
+    sweep += Math.PI * 2;
+  }
+  // A cap is at most a half turn; anything beyond means the rim points were
+  // ordered the other way and the supplement is the cap.
+  return sweep > Math.PI ? sweep - Math.PI * 2 : sweep;
 }
