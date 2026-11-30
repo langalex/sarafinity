@@ -28,7 +28,7 @@ import {
   createLocalStorage,
   findLocalStorage,
 } from '../tool-settings/index.ts';
-import { mountPaletteTray } from '../ui/index.ts';
+import { mountHistoryBar, mountPaletteTray, type HistoryControls } from '../ui/index.ts';
 import {
   createRasterSurface,
   createSceneRasterizer,
@@ -74,6 +74,10 @@ export function createDrawingApp(pieces: AppPieces): App {
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
   const tray = mountPaletteTray({ parent: shell.root, settings });
+  const history = mountHistoryBar({
+    parent: shell.root,
+    history: createHistoryControls(drawing, state),
+  });
   const persistence = attachPersistence({ drawing, scheduler });
 
   scheduler.setFrameHandler(
@@ -101,6 +105,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     renderer,
     detachUi: () => {
       persistence?.dispose();
+      history.dispose();
       tray.dispose();
     },
     detachResize: listenForResize(() => {
@@ -249,6 +254,29 @@ function createToolSink(drawing: DrawingSession, state: AppState): ToolSink {
       // as data — the input handler still does no drawing.
       drawing.setEraserCursor(screenToWorld(state.camera, xPx, yPx));
     },
+  };
+}
+
+/**
+ * Builds the history buttons' view of the session.
+ *
+ * The buttons live in `ui`, which may not import `scene` or `app`
+ * (AGENTS.md §7), so the session's methods are passed as plain callbacks. Undo
+ * and redo go through `undoOne`/`redoOne` — the same calls ctrl+z makes — so
+ * the button and the shortcut cannot diverge, and both dirty the tiles the
+ * reversed object occupied.
+ */
+function createHistoryControls(drawing: DrawingSession, state: AppState): HistoryControls {
+  return {
+    canUndo: () => drawing.canUndo(),
+    canRedo: () => drawing.canRedo(),
+    undo: () => {
+      drawing.undoOne(state.camera);
+    },
+    redo: () => {
+      drawing.redoOne(state.camera);
+    },
+    subscribe: (listener) => drawing.subscribeHistory(listener),
   };
 }
 
