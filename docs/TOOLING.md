@@ -117,6 +117,13 @@ Adding anything beyond this list requires an ADR (AGENTS.md §12).
 `devcontainer up --workspace-folder .`, then run `claude` — the first run prompts
 for login, and credentials stay in the container's `~/.claude`.
 
+## Claude Code settings in this repo
+
+The committed `.claude/settings.json` is team configuration for Claude Code in
+this checkout. It currently disables AI attribution trailers on commits and PRs
+(`attribution`), matching AGENTS.md §2.3. Personal preferences belong in
+`.claude/settings.local.json`, which is gitignored.
+
 Upgrading either tool means editing the pinned version and recreating the
 container (`onCreateCommand` runs once per container); for Claude Code a
 `setup-claude.sh` run inside an existing container is enough to upgrade in place.
