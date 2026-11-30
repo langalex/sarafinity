@@ -46,7 +46,7 @@ offset 0    ┌─────────────────────�
 **The footer precedes the index and journal**, and the journal runs to
 end-of-file. This is a deliberate departure from plan §9.2 strategy F ("append a
 new footer after each flush"); see
-[ADR 0008](adr/0008-fixed-footer-append-only-journal.md). The practical
+[ADR 0009](adr/0009-fixed-footer-append-only-journal.md). The practical
 consequence: the footer's offset is *derivable* (`64 + framelength(metaChunk)`),
 not something the reader has to locate by scanning, and a flush is a pure
 append.

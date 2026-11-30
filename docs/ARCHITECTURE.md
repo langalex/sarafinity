@@ -39,7 +39,7 @@ bench, and:
   bucketed objects, framed journal), a fuzz-tested parser, the lazy open index,
   the autosave policy, a scene↔container bridge, the document file protocol, and
   an OPFS I/O worker with validated messages.
-- **ADR 0008** — the container's footer is fixed after the manifest and the
+- **ADR 0009** — the container's footer is fixed after the manifest and the
   journal appends to EOF, so a flush is one pure append and recovery is
   arithmetic rather than a scan of the file's tail.
 
@@ -463,7 +463,7 @@ that implements it.
 
 Load-bearing rules:
 
-- **A flush is one append.** The footer is fixed after the manifest (ADR 0008);
+- **A flush is one append.** The footer is fixed after the manifest (ADR 0009);
   journal records append to EOF. Nothing before the append point is written, so a
   crash leaves only a torn tail, which the per-record checksum detects. A torn
   tail is *not* an error — the intact prefix replays, and the open path truncates

@@ -1,4 +1,4 @@
-# 0008 — A fixed footer after the manifest, with the journal appended to EOF
+# 0009 — A fixed footer after the manifest, with the journal appended to EOF
 
 - Status: accepted
 - Date: 2026-11-30
