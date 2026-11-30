@@ -44,6 +44,12 @@ export interface FrameBodyOptions {
   readonly drawing?: DrawingSession;
   /** The overlay canvas context, required together with `drawing`. */
   readonly overlayCtx?: CanvasRenderingContext2D;
+  /**
+   * Starts a debounced autosave when one is due. Called once per frame; the
+   * write itself runs off the frame (it is a worker append), and this call only
+   * decides *when* to start it (plan §9.4).
+   */
+  readonly pollPersistence?: () => void;
 }
 
 /** The sample accumulator plus the measured rate, kept out of the closure body. */
@@ -79,6 +85,10 @@ export function createFrameBody(options: FrameBodyOptions): (timestampMs: number
     ensureVisibleTiles();
     renderer.render(sceneCtx, state.camera);
     drawOverlay(options);
+    // Autosave is polled after the frame's draw work: a pending write started
+    // here never delays this frame's input-to-ink, and the debounce means a
+    // stroke in progress does not flush mid-gesture (plan §9.4).
+    options.pollPersistence?.();
 
     const stats = scheduler.stats();
     const cacheStats = cache.stats();

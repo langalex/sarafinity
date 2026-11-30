@@ -15,3 +15,14 @@ export {
   type WorldRect,
 } from './geometry.ts';
 export { seededRandom, type Rng } from './prng.ts';
+export {
+  err,
+  isErr,
+  isOk,
+  mapResult,
+  ok,
+  unwrapOr,
+  type Err,
+  type Ok,
+  type Result,
+} from './result.ts';

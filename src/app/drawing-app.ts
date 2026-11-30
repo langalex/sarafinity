@@ -28,7 +28,7 @@ import {
   createLocalStorage,
   findLocalStorage,
 } from '../tool-settings/index.ts';
-import { mountPaletteTray } from '../ui/index.ts';
+import { mountHistoryBar, mountPaletteTray, type HistoryControls } from '../ui/index.ts';
 import {
   createRasterSurface,
   createSceneRasterizer,
@@ -46,6 +46,8 @@ import {
   type AppState,
 } from './app-boot.ts';
 import { createDrawingSession, type DrawingSession } from './drawing.ts';
+import { attachDocument } from './document-session.ts';
+import type { Persistence } from './persistence.ts';
 import { createFrameBody } from './frame.ts';
 import type { App } from './main.ts';
 
@@ -63,15 +65,7 @@ export function createDrawingApp(pieces: AppPieces): App {
   const { shell, sceneCtx, state, cache, renderer, hud, scheduler } = pieces;
   const overlayCtx = getOverlayContext(shell);
   const settings = createSettingsStore();
-  const drawing = createDrawingSession({
-    camera: () => state.camera,
-    requestFrame: () => {
-      scheduler.requestFrame();
-    },
-    toWorld: createToWorld(() => state.camera),
-    onTile: cacheTileInto(cache),
-    settings,
-  });
+  const drawing = createSession({ state, cache, scheduler, settings });
 
   const input = attachInput(
     shell.container,
@@ -80,6 +74,12 @@ export function createDrawingApp(pieces: AppPieces): App {
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
   const tray = mountPaletteTray({ parent: shell.root, settings });
+  const history = mountHistoryBar({
+    parent: shell.root,
+    history: createHistoryControls(drawing, state),
+  });
+  const persistence = attachPersistence({ drawing, scheduler });
+
   scheduler.setFrameHandler(
     createFrameBody({
       state,
@@ -91,6 +91,9 @@ export function createDrawingApp(pieces: AppPieces): App {
       ensureVisibleTiles,
       drawing,
       overlayCtx,
+      // Autosave is polled at the end of the frame; a write it starts runs in the
+      // worker and never blocks the frame (plan §9.4).
+      pollPersistence: () => persistence?.poll(),
     }),
   );
 
@@ -100,13 +103,111 @@ export function createDrawingApp(pieces: AppPieces): App {
     cache,
     hud,
     renderer,
-    detachUi: () => tray.dispose(),
+    detachUi: () => {
+      persistence?.dispose();
+      history.dispose();
+      tray.dispose();
+    },
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);
       // A dpr change moves the ideal LOD, so every visible tile is stale.
       scheduler.requestFrame();
     }, scheduler),
   };
+}
+
+/** Builds the drawing session, split out to keep `createDrawingApp` small. */
+function createSession(options: {
+  readonly state: AppState;
+  readonly cache: TileCache;
+  readonly scheduler: FrameScheduler;
+  readonly settings: ReturnType<typeof createSettingsStore>;
+}): DrawingSession {
+  const { state, cache, scheduler, settings } = options;
+  return createDrawingSession({
+    camera: () => state.camera,
+    requestFrame: () => {
+      scheduler.requestFrame();
+    },
+    toWorld: createToWorld(() => state.camera),
+    onTile: cacheTileInto(cache),
+    settings,
+  });
+}
+
+/**
+ * Opens or creates the document and attaches autosave, off the boot path.
+ *
+ * Boot must not await storage: the canvas is interactive immediately and
+ * persistence attaches when the worker and the file are ready. A failed attach
+ * (no worker, blocked OPFS) leaves the session running without autosave, which
+ * is a capability gap rather than a crash; the returned handle is `undefined`
+ * and the app simply keeps working in an unsaved session.
+ *
+ * The lifecycle flush is registered here because this is where the persistence
+ * handle exists: `visibilitychange → hidden` and `pagehide` are the mobile-safe
+ * save points (plan §9.8; `beforeunload` is deliberately not used).
+ */
+function attachPersistence(options: {
+  readonly drawing: DrawingSession;
+  readonly scheduler: FrameScheduler;
+}): DrawingPersistenceHandle | undefined {
+  const { drawing, scheduler } = options;
+  let persistence: Persistence | undefined;
+  let disposed = false;
+
+  void attachDocument({
+    store: drawing.store,
+    styles: drawing.styles,
+    now: () => performance.now(),
+    onLoaded: (_objects, dirtyWorld) => {
+      // Loaded strokes are new scene content the commit path never saw: queue the
+      // tiles they occupy (and the ancestors a fallback may composite), or the
+      // screen stays blank despite a populated store.
+      drawing.invalidateWorld(dirtyWorld);
+    },
+  }).then((attached) => {
+    if (attached === undefined) {
+      return;
+    }
+    if (disposed) {
+      attached.dispose();
+      return;
+    }
+    persistence = attached.persistence;
+    // The first edit after a load is where the journal resumes; ask for a frame
+    // so anything queued above is drained even if nothing else woke the loop.
+    scheduler.requestFrame();
+  });
+
+  const flush = (): void => {
+    void persistence?.flush();
+  };
+  const onVisibility = (): void => {
+    if (document.visibilityState === 'hidden') {
+      flush();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', flush);
+
+  return {
+    poll: () => persistence?.poll() ?? 0,
+    dispose: () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      // A last flush on teardown catches an edit made since the debounce fired.
+      flush();
+      persistence?.dispose();
+    },
+  };
+}
+
+/** The app's view of persistence: poll from the frame, dispose on teardown. */
+interface DrawingPersistenceHandle {
+  poll(): number;
+  dispose(): void;
 }
 
 /**
@@ -153,6 +254,29 @@ function createToolSink(drawing: DrawingSession, state: AppState): ToolSink {
       // as data — the input handler still does no drawing.
       drawing.setEraserCursor(screenToWorld(state.camera, xPx, yPx));
     },
+  };
+}
+
+/**
+ * Builds the history buttons' view of the session.
+ *
+ * The buttons live in `ui`, which may not import `scene` or `app`
+ * (AGENTS.md §7), so the session's methods are passed as plain callbacks. Undo
+ * and redo go through `undoOne`/`redoOne` — the same calls ctrl+z makes — so
+ * the button and the shortcut cannot diverge, and both dirty the tiles the
+ * reversed object occupied.
+ */
+function createHistoryControls(drawing: DrawingSession, state: AppState): HistoryControls {
+  return {
+    canUndo: () => drawing.canUndo(),
+    canRedo: () => drawing.canRedo(),
+    undo: () => {
+      drawing.undoOne(state.camera);
+    },
+    redo: () => {
+      drawing.redoOne(state.camera);
+    },
+    subscribe: (listener) => drawing.subscribeHistory(listener),
   };
 }
 

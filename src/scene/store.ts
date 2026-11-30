@@ -40,6 +40,7 @@ import type { ObjectId, SceneObject } from './types.ts';
 export class SceneStore {
   private readonly objects = new Map<ObjectId, SceneObject>();
   private readonly index = new SpatialIndex();
+  private readonly editObservers = new Set<(op: SceneOp) => void>();
   private currentRevision = 0;
   private dirty: WorldRect = EMPTY_WORLD_RECT;
 
@@ -57,6 +58,7 @@ export class SceneStore {
     this.objects.set(object.id, object);
     this.index.insert(object);
     this.recordEdit(object.bbox);
+    this.notify({ kind: 'add', object });
     return object;
   }
 
@@ -69,12 +71,39 @@ export class SceneStore {
   remove(id: ObjectId): SceneObject | undefined {
     const existing = this.objects.get(id);
     if (existing === undefined) {
+      // Nothing changed, so there is nothing to journal either: reporting a
+      // remove here would append a no-op record on every eraser sample that
+      // misses, growing the journal for no user-visible effect.
       return undefined;
     }
     this.objects.delete(id);
     this.index.remove(existing);
     this.recordEdit(existing.bbox);
+    this.notify({ kind: 'remove', id });
     return existing;
+  }
+
+  /**
+   * Subscribes to accepted mutations.
+   *
+   * This is the one hook persistence needs: every edit — a commit, an erase,
+   * an undo, a redo — reaches the scene through `add`/`remove`/`apply`, so a
+   * journal fed from here cannot miss an edit or record one twice. Calls are
+   * synchronous and allocation-light (one op value per edit), which is why the
+   * hot path can afford it; the persistence service only *queues* the op and
+   * does its work later.
+   *
+   * A direct `add`/`remove` is reported as the equivalent op, so the journal
+   * vocabulary stays the two-op set `SceneOp` already defines.
+   *
+   * @param observer - Called after each accepted mutation.
+   * @returns A detach function; detaching an unknown observer is a no-op.
+   */
+  observeEdits(observer: (op: SceneOp) => void): () => void {
+    this.editObservers.add(observer);
+    return () => {
+      this.editObservers.delete(observer);
+    };
   }
 
   /**
@@ -168,5 +197,18 @@ export class SceneStore {
       this.dirty = worldRectUnion(this.dirty, rect);
     }
     this.currentRevision += 1;
+  }
+
+  /**
+   * Reports an accepted mutation to every observer.
+   *
+   * Iterating a copy would allocate per edit on the input path; observers are
+   * added and removed at document open/close, never mid-frame, so iterating the
+   * set directly is safe under the one-funnel rule.
+   */
+  private notify(op: SceneOp): void {
+    for (const observer of this.editObservers) {
+      observer(op);
+    }
   }
 }

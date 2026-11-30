@@ -47,6 +47,7 @@ export class UndoStack {
   private readonly maxRetainedBytes: number;
   private readonly undoEntries: Entry[] = [];
   private readonly redoEntries: Entry[] = [];
+  private readonly listeners = new Set<() => void>();
   private retained = 0;
 
   constructor(options: UndoStackOptions = {}) {
@@ -78,6 +79,7 @@ export class UndoStack {
     this.undoEntries.push({ op: inverse, bytes });
     this.retained += bytes;
     this.evict();
+    this.notify();
   }
 
   /**
@@ -94,6 +96,7 @@ export class UndoStack {
     this.retained -= entry.bytes;
     const inverse = store.apply(entry.op);
     this.redoEntries.push({ op: inverse, bytes: retainedBytes(inverse) });
+    this.notify();
     return true;
   }
 
@@ -113,6 +116,7 @@ export class UndoStack {
     this.undoEntries.push({ op: inverse, bytes });
     this.retained += bytes;
     this.evict();
+    this.notify();
     return true;
   }
 
@@ -136,15 +140,57 @@ export class UndoStack {
     return this.retained;
   }
 
-  /** Discards both directions. Called when a document closes. */
+  /**
+   * Subscribes to changes in history state.
+   *
+   * Chrome that mirrors `canUndo`/`canRedo` (the history bar's buttons) needs to
+   * know when they change without polling per frame: the scene lives outside any
+   * framework's reactivity (AGENTS.md §7), so a push, undo, redo, or reset is the
+   * only signal there is. Notifications are synchronous and allocation-light,
+   * and an operation that changes nothing — an undo on an empty history — stays
+   * silent, so the button writes no redundant DOM.
+   *
+   * @param listener - Called after every state-changing operation.
+   * @returns An unsubscribe function.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Discards both directions. Called when a document closes.
+   *
+   * Silent when there was nothing to discard: a fresh document reset during boot
+   * must not wake chrome that is about to render its initial state anyway.
+   */
   reset(): void {
+    const hadHistory = this.undoEntries.length > 0 || this.redoEntries.length > 0;
     this.undoEntries.length = 0;
     this.clearRedo();
     this.retained = 0;
+    if (hadHistory) {
+      this.notify();
+    }
   }
 
   private clearRedo(): void {
     this.redoEntries.length = 0;
+  }
+
+  /**
+   * Reports a state change to subscribers.
+   *
+   * No copy of the listener set is taken: subscriptions are added at mount and
+   * removed at teardown, never from inside a notification, so the one-funnel
+   * iteration is safe (the same rule `SceneStore.notify` documents).
+   */
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
   }
 
   /**
