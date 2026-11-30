@@ -190,6 +190,41 @@ describe('ToolSession palette', () => {
   });
 });
 
+describe('ToolSession geometry resolution', () => {
+  it('stores the stroke at the screen resolution of the zoom it was drawn at', () => {
+    // The same screen-space wave drawn at 16×: the committed centreline must keep
+    // vertices about one CSS pixel apart, or the curve outlines as straight lines.
+    const zoom = 16;
+    const wideCamera: CameraState = { ...camera, zoom };
+    const wave: PenSample[] = [];
+    for (let px = 0; px <= 120; px += 2) {
+      wave.push({
+        xWorld: px / zoom,
+        yWorld: (24 * Math.sin((px / 120) * Math.PI * 2)) / zoom,
+        timeMs: 0,
+      });
+    }
+    const { session, store } = harness({ camera: () => wideCamera, styleId: 1 });
+    session.begin(wave[0] ?? { xWorld: 0, yWorld: 0, timeMs: 0 });
+    session.update(wave.slice(1, -1));
+    session.end(wave[wave.length - 1] ?? { xWorld: 0, yWorld: 0, timeMs: 0 });
+
+    const stroke = firstStroke(store);
+    const { xs, ys } = stroke.geometry;
+    let longestPx = 0;
+    for (let index = 1; index < xs.length; index += 1) {
+      longestPx = Math.max(
+        longestPx,
+        Math.hypot(
+          (xs[index] ?? 0) - (xs[index - 1] ?? 0),
+          (ys[index] ?? 0) - (ys[index - 1] ?? 0),
+        ) * zoom,
+      );
+    }
+    expect(longestPx).toBeLessThanOrEqual(1.5);
+  });
+});
+
 /** The id of the single object in a store. */
 function firstId(store: SceneStore): ObjectId {
   return firstStroke(store).id;

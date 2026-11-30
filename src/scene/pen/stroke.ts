@@ -20,6 +20,13 @@
  * set, so a pressure value and its point share a vertex index at every stage.
  * Doing them separately is how a tapered stroke ends up with its taper offset
  * from its shape.
+ *
+ * **Spacing is screen-space.** The thinning threshold and the resample step are
+ * both scaled by `worldPerPx` (`1 / (zoom × dpr)` at commit), so the stored
+ * centreline keeps about one vertex per rendered device pixel at any zoom. A
+ * fixed world-unit step stored a stroke drawn at 16× with vertices 16 screen
+ * pixels apart, which outlines as straight segments rather than the curve the
+ * user drew. Omitting `worldPerPx` means the 1:1 baseline.
  */
 
 import { worldRectFromCorners, type WorldRect } from '../../shared/geometry.ts';
@@ -46,6 +53,16 @@ export interface BuildStrokeOptions {
   readonly widthWorld: number;
   readonly seed: number;
   /**
+   * World units covered by one rendered pixel at commit, `1 / (zoom × dpr)`.
+   *
+   * The centreline is resampled at this spacing, so a stroke stores roughly one
+   * vertex per device pixel of the tile it will rasterize into. Omitting it
+   * assumes one world unit per pixel, which is the 100% CSS-pixel baseline
+   * (ADR 0008) and keeps a caller without a camera — a test, the bench — on the
+   * previous fixed-step behaviour.
+   */
+  readonly worldPerPx?: number;
+  /**
    * The pen preset that decides the pressure floor (M2-10).
    *
    * Optional for the same reason `pressures` is: a caller with no preset (a test
@@ -55,10 +72,12 @@ export interface BuildStrokeOptions {
   readonly preset?: PenPresetId;
 }
 
-/** Samples closer than this are dropped as noise (plan §7.1). */
-const MIN_SAMPLE_SPACING_WORLD = 0.25;
-/** Target spacing of the resampled centreline, in world units. */
-const RESAMPLE_STEP_WORLD = 1;
+/** Samples closer than this many device pixels are dropped as noise (plan §7.1). */
+const MIN_SAMPLE_SPACING_PX = 0.25;
+/** Target spacing of the resampled centreline, in device pixels. */
+const RESAMPLE_STEP_PX = 1;
+/** The 1:1 baseline for a caller with no camera: one world unit per pixel. */
+const DEFAULT_WORLD_PER_PX = 1;
 /** Plan §6.6: a stroke may carry at most 10k points. */
 const MAX_VERTICES = 10_000;
 
@@ -87,7 +106,8 @@ export function buildPenStroke(
   if (!Number.isFinite(widthWorld) || widthWorld <= 0) {
     throw new RangeError(`pen stroke width must be positive, got ${String(widthWorld)}`);
   }
-  const thinned = thinSamples(samples);
+  const worldPerPx = readWorldPerPx(options.worldPerPx);
+  const thinned = thinSamples(samples, worldPerPx);
   // Thinning can collapse a tap to a single point; a stroke needs two.
   if (thinned.xs.length < 2) {
     throw new RangeError('pen stroke needs at least two distinct samples');
@@ -106,7 +126,7 @@ export function buildPenStroke(
     resampleUniform({
       points: positionsOf(smoothed, thinned.pressures === undefined ? 2 : 3),
       ...(thinned.pressures === undefined ? {} : { pressures: pressuresOf(smoothed, 3) }),
-      stepWorld: resampleStep(thinned),
+      stepWorld: resampleStep(thinned, worldPerPx),
     }),
     thinned.pressures !== undefined,
   );
@@ -135,19 +155,50 @@ export function buildPenStroke(
 }
 
 /**
- * Drops samples closer than {@link MIN_SAMPLE_SPACING_WORLD} to the previous,
+ * Reads the commit-time world-per-pixel scale, defaulting to the 1:1 baseline.
+ *
+ * The default keeps a caller with no camera on the old fixed-step behaviour; the
+ * tool always supplies a live value, because a fixed world-space threshold
+ * measures the wrong thing when the document under the pen is magnified.
+ *
+ * @param worldPerPx - The supplied scale, if any.
+ * @returns A finite positive scale.
+ * @throws RangeError when a supplied scale is unusable. Silently substituting a
+ *   default would store a stroke at the wrong resolution, which is a rendering
+ *   defect that looks like a bug in the outlineer.
+ */
+function readWorldPerPx(worldPerPx: number | undefined): number {
+  if (worldPerPx === undefined) {
+    return DEFAULT_WORLD_PER_PX;
+  }
+  if (!Number.isFinite(worldPerPx) || worldPerPx <= 0) {
+    throw new RangeError(
+      `pen stroke worldPerPx must be positive and finite, got ${String(worldPerPx)}`,
+    );
+  }
+  return worldPerPx;
+}
+
+/**
+ * Drops samples closer than {@link MIN_SAMPLE_SPACING_PX} pixels to the previous,
  * always keeping the first and the last.
+ *
+ * The threshold is in pixels, not world units: at 16× zoom a 0.25-world-unit
+ * threshold is 4 screen px, and thinning at that spacing discards the samples a
+ * deliberately drawn tight curve consists of. Scaling the threshold by
+ * `worldPerPx` keeps it a constant fraction of a rendered pixel at every zoom.
  *
  * The last sample is the pen lift; dropping it shortens the stroke. A
  * non-finite coordinate is rejected rather than skipped, because a `NaN` would
  * propagate into the bbox, then into the spatial index, where it breaks pruning
  * for every later query.
  */
-function thinSamples(samples: readonly RawSample[]): Polyline {
+function thinSamples(samples: readonly RawSample[], worldPerPx: number): Polyline {
   const xs: number[] = [];
   const ys: number[] = [];
   const pressures: number[] = [];
   let hasPressure = false;
+  const minSpacingWorld = MIN_SAMPLE_SPACING_PX * worldPerPx;
 
   for (const sample of samples) {
     if (!Number.isFinite(sample.xWorld) || !Number.isFinite(sample.yWorld)) {
@@ -158,7 +209,7 @@ function thinSamples(samples: readonly RawSample[]): Polyline {
     if (
       previousX !== undefined &&
       previousY !== undefined &&
-      Math.hypot(sample.xWorld - previousX, sample.yWorld - previousY) < MIN_SAMPLE_SPACING_WORLD &&
+      Math.hypot(sample.xWorld - previousX, sample.yWorld - previousY) < minSpacingWorld &&
       // Never drop the final sample: the pen lift must survive.
       sample !== samples[samples.length - 1]
     ) {
@@ -178,12 +229,18 @@ function thinSamples(samples: readonly RawSample[]): Polyline {
 }
 
 /**
- * The resampling step, widened so a very long stroke stays under the vertex cap.
+ * The resampling step: one vertex per rendered pixel at commit zoom, widened so
+ * a very long stroke stays under the vertex cap.
+ *
+ * Scaling by `worldPerPx` is what makes a zoomed-in stroke store as many vertices
+ * as it occupies pixels. The old fixed 1-world-unit step put vertices 16 screen
+ * px apart at 16×, and the outlineer then drew a visible chain of straight
+ * segments where the user had drawn a curve.
  *
  * Widening the step decimates the stroke uniformly; truncating it instead would
  * lose the end of the stroke, which is visible on screen.
  */
-function resampleStep(polyline: Polyline): number {
+function resampleStep(polyline: Polyline, worldPerPx: number): number {
   let length = 0;
   for (let index = 1; index < polyline.xs.length; index += 1) {
     length += Math.hypot(
@@ -191,7 +248,7 @@ function resampleStep(polyline: Polyline): number {
       (polyline.ys[index] ?? 0) - (polyline.ys[index - 1] ?? 0),
     );
   }
-  return Math.max(RESAMPLE_STEP_WORLD, length / MAX_VERTICES);
+  return Math.max(RESAMPLE_STEP_PX * worldPerPx, length / MAX_VERTICES);
 }
 
 /** Subdivision factor of the smoothing spline; 4 is smooth at a 1-unit resample. */

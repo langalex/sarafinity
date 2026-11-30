@@ -63,6 +63,17 @@ export interface PenToolOptions {
    * bbox, and the outline the rasterizer rebuilds all use one floor.
    */
   readonly preset: PenPresetId;
+  /**
+   * World units per device pixel at the moment of commit, `1 / (zoom × dpr)`.
+   *
+   * A callback rather than a value because the tool lives across gestures and
+   * the camera moves between them: a stroke drawn at 20× needs roughly
+   * twenty times the world-space detail of the same stroke drawn at 1×.
+   * The scene builder resamples at this spacing, so the committed centreline
+   * keeps about one vertex per rendered pixel. Absent means the 1:1 baseline
+   * (a caller with no camera, such as the bench).
+   */
+  readonly worldPerPx?: () => number;
 }
 
 /**
@@ -230,8 +241,21 @@ export class PenTool {
       seed: this.options.seed,
       preset: this.options.preset,
     };
+    // Read at commit, not at construction: the camera may have zoomed between
+    // gestures, and a value captured at boot would store every stroke at the
+    // resolution of whatever zoom the app happened to start at.
+    const worldPerPx = this.options.worldPerPx?.();
     return buildPenStroke(
-      { id, layerId, z, styleId, widthWorld, seed, preset },
+      {
+        id,
+        layerId,
+        z,
+        styleId,
+        widthWorld,
+        seed,
+        preset,
+        ...(worldPerPx === undefined ? {} : { worldPerPx }),
+      },
       samples.map(toRawSample),
     );
   }

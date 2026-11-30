@@ -132,6 +132,52 @@ describe('PenTool overlay preview', () => {
   });
 });
 
+describe('PenTool zoom resolution', () => {
+  it('asks the camera for world-per-pixel at commit, so a zoomed stroke is detailed', () => {
+    // The tool does not own the camera (AGENTS.md §7), so the caller supplies the
+    // conversion; the test proves the tool reads it at commit rather than baking
+    // a constant in at construction.
+    let zoom = 1;
+    const tool = new PenTool(
+      makeOptions({
+        worldPerPx: () => 1 / zoom,
+      }),
+    );
+    zoom = 16;
+    const samples: PenSample[] = [];
+    for (let px = 0; px <= 120; px += 2) {
+      samples.push(sample(px / zoom, (24 * Math.sin((px / 120) * Math.PI * 2)) / zoom));
+    }
+    tool.begin(samples[0] ?? sample(0, 0));
+    tool.update(samples.slice(1, -1));
+    const stroke = tool.end(samples[samples.length - 1] ?? sample(0, 0));
+    const { xs, ys } = stroke?.geometry ?? { xs: new Float32Array(), ys: new Float32Array() };
+    let longestPx = 0;
+    for (let index = 1; index < xs.length; index += 1) {
+      longestPx = Math.max(
+        longestPx,
+        Math.hypot(
+          (xs[index] ?? 0) - (xs[index - 1] ?? 0),
+          (ys[index] ?? 0) - (ys[index - 1] ?? 0),
+        ) * zoom,
+      );
+    }
+    expect(longestPx).toBeLessThanOrEqual(1.5);
+  });
+
+  it('falls back to one world unit per pixel when no camera callback is supplied', () => {
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    const stroke = tool.end(sample(100, 0));
+    const xs = stroke?.geometry.xs ?? new Float32Array();
+    let longest = 0;
+    for (let index = 1; index < xs.length; index += 1) {
+      longest = Math.max(longest, (xs[index] ?? 0) - (xs[index - 1] ?? 0));
+    }
+    expect(longest).toBeLessThanOrEqual(1.001);
+  });
+});
+
 describe('PenTool pressure handling', () => {
   it('keeps the pressure channel when samples carry it', () => {
     const tool = createTool();
