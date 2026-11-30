@@ -72,6 +72,8 @@ export class PersistenceService {
   private lastEditAtMs: number | undefined;
   private durableLsn: number;
   private inFlight = false;
+  /** The write currently running, for a caller that wants to await it. */
+  private inFlightPromise: Promise<void> | undefined;
   private lastErrorValue: string | undefined;
   private recoveredEdits = 0;
 
@@ -110,8 +112,20 @@ export class PersistenceService {
     if (this.now() - this.lastEditAtMs < this.debounceMs) {
       return 0;
     }
-    void this.startWrite();
+    this.inFlightPromise = this.startWrite();
     return 1;
+  }
+
+  /**
+   * The write `poll` most recently started, so a caller can await it.
+   *
+   * `poll` cannot return a promise without putting the I/O in the frame body's
+   * path; this exposes the same work for a teardown or a test to await instead.
+   *
+   * @returns The current write, or `undefined` when none is in flight.
+   */
+  currentWrite(): Promise<void> | undefined {
+    return this.inFlightPromise;
   }
 
   /**
@@ -213,6 +227,7 @@ export class PersistenceService {
       this.lastErrorValue = error instanceof Error ? error.message : String(error);
     } finally {
       this.inFlight = false;
+      this.inFlightPromise = undefined;
     }
   }
 }

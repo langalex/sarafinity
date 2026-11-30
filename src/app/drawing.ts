@@ -97,6 +97,15 @@ export interface DrawingSession {
   drainDirtyTiles(deadlineMs: number, nowMs: number): number;
   /** Marks every visible tile dirty, e.g. after a camera LOD change. */
   invalidateVisible(tiles: readonly TileKey[]): void;
+  /**
+   * Queues the tiles a world rect covers at the current LOD plus its ancestors.
+   *
+   * For content that enters the scene outside the commit path — a document load,
+   * whose objects are applied before autosave attaches — so the loaded ink
+   * rasterizes without waiting for an unrelated edit (ADR 0004's rule applied to
+   * non-edit content).
+   */
+  invalidateWorld(rect: WorldRect): void;
   /** The in-progress stroke as flat world pairs, for the overlay. */
   previewPoints(): readonly number[];
   /** The active style, for the overlay colour. */
@@ -379,7 +388,7 @@ interface SessionPieces {
  */
 function assembleSession(pieces: SessionPieces): DrawingSession {
   const { router, store, styles, undo, queue, rasterizer, session, eraser } = pieces;
-  const { settings, toolState, requestFrame } = pieces;
+  const { settings, toolState, camera, requestFrame } = pieces;
   return {
     router,
     store,
@@ -389,6 +398,12 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
       queue.drain(deadlineMs, nowMs, rasterizer),
     invalidateVisible: (tiles: readonly TileKey[]): void => {
       queue.pushAll(tiles);
+    },
+    invalidateWorld: (rect: WorldRect): void => {
+      const lod = idealLod(camera());
+      queue.pushRect(rect, lod);
+      queue.pushAncestors(rect, lod);
+      requestFrame();
     },
     previewPoints: () => session.previewPoints(),
     activeStyle: () => session.activeStyle(),

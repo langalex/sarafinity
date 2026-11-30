@@ -29,6 +29,26 @@ export interface IoEnvironment {
 }
 
 /**
+ * An environment that reuses one {@link OpfsStore} across requests.
+ *
+ * A store owns open access handles, and a platform allows only one handle per
+ * file: creating a store per request left the previous handle open on another
+ * store object, so the second request to a document failed with
+ * `STORAGE_LOCKED`. (This was a real defect, caught by the e2e run.) The worker
+ * builds one environment at startup and every request shares it.
+ *
+ * @param root - The OPFS root.
+ * @param storage - The storage manager.
+ * @returns A stable environment.
+ */
+export function createIoEnvironment(
+  root: OpfsRootLike,
+  storage: StorageManagerLike,
+): IoEnvironment {
+  return { root, storage };
+}
+
+/**
  * Handles one request.
  *
  * @param environment - The platform: an OPFS root and the storage manager.
@@ -39,8 +59,28 @@ export async function handleIoRequest(
   environment: IoEnvironment,
   request: IoRequest,
 ): Promise<IoResponse> {
+  return handleIoRequestWithStore(environment, new OpfsStore(environment.root), request);
+}
+
+/**
+ * Handles one request against a caller-supplied store.
+ *
+ * The worker uses this with its one long-lived store, so access handles are
+ * reused across requests instead of leaked per call (the `STORAGE_LOCKED`
+ * defect the e2e run found). A test may pass a fresh store per call.
+ *
+ * @param environment - The platform: an OPFS root and the storage manager.
+ * @param store - The byte store, reused across requests in the worker.
+ * @param request - A validated request.
+ * @returns A success or a typed failure; never throws.
+ */
+export async function handleIoRequestWithStore(
+  environment: IoEnvironment,
+  store: OpfsStore,
+  request: IoRequest,
+): Promise<IoResponse> {
   try {
-    return ioOk(await dispatch(environment, request));
+    return ioOk(await dispatch(environment, store, request));
   } catch (error) {
     if (error instanceof StorageAccessError) {
       return ioErr(error.code, error.detail);
@@ -57,11 +97,15 @@ export async function handleIoRequest(
  * Split into document operations and storage-manager operations so neither
  * function carries every request kind's branch (AGENTS.md §6 complexity limit).
  */
-async function dispatch(environment: IoEnvironment, request: IoRequest): Promise<IoSuccess> {
+async function dispatch(
+  environment: IoEnvironment,
+  store: OpfsStore,
+  request: IoRequest,
+): Promise<IoSuccess> {
   if (request.kind === 'persist' || request.kind === 'estimate') {
     return dispatchStorageManager(environment, request.kind);
   }
-  return dispatchDocument(new OpfsStore(environment.root), request);
+  return dispatchDocument(store, request);
 }
 
 /** Handles the two storage-manager requests. */

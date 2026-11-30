@@ -18,8 +18,9 @@
  * the code. This is the one file in the repo that runs in a worker scope.
  */
 
-import { handleIoRequest, type IoEnvironment } from './handler.ts';
-import { ioErr, parseIoRequest, type IoResponse } from './protocol.ts';
+import { createIoEnvironment, handleIoRequestWithStore, type IoEnvironment } from './handler.ts';
+import { OpfsStore } from './opfs-store.ts';
+import { ioErr, parseWireRequest, type IoResponse } from './protocol.ts';
 
 /**
  * The environment: the OPFS root and the storage manager.
@@ -29,16 +30,26 @@ import { ioErr, parseIoRequest, type IoResponse } from './protocol.ts';
  * API than it names.
  */
 function environment(): IoEnvironment {
-  return {
-    root: {
+  return createIoEnvironment(
+    {
       getDirectoryHandle: async (name, options) => {
         const root = await navigator.storage.getDirectory();
         return root.getDirectoryHandle(name, options);
       },
     },
-    storage: navigator.storage,
-  };
+    navigator.storage,
+  );
 }
+
+/**
+ * The one environment and byte store for the worker's life.
+ *
+ * Built once, not per request: a per-request store left the previous request's
+ * access handle open, and a platform allows only one handle per file, so the
+ * second request to a document failed with `STORAGE_LOCKED`.
+ */
+const sharedEnvironment = environment();
+const sharedStore = new OpfsStore(sharedEnvironment.root);
 
 /**
  * The worker scope.
@@ -53,21 +64,26 @@ function environment(): IoEnvironment {
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 scope.addEventListener('message', (event: MessageEvent<unknown>) => {
-  const request = parseIoRequest(event.data);
-  if (request === undefined) {
-    // A malformed message is a main-thread bug; answer with a typed failure
-    // rather than letting the request hang forever.
+  const envelope = parseWireRequest(event.data);
+  if (envelope === undefined) {
+    // No usable id means no reply can be routed. Answer under id -1 so a
+    // well-behaved client ignores it, rather than letting any pending request
+    // wait forever for a reply that cannot identify itself.
     const response: IoResponse = ioErr('STORAGE_IO_FAILED', 'malformed I/O request');
-    scope.postMessage(response);
+    scope.postMessage({ id: -1, response });
     return;
   }
-  void handleIoRequest(environment(), request).then((response) => {
-    // Transfer a read's buffer instead of copying it; it is the only response
-    // that owns a large buffer.
-    if (response.ok && response.result.kind === 'read') {
-      scope.postMessage(response, [response.result.bytes]);
-      return;
-    }
-    scope.postMessage(response);
-  });
+  void handleIoRequestWithStore(sharedEnvironment, sharedStore, envelope.request).then(
+    (response) => {
+      // Every reply carries the request id, or the client cannot pair it.
+      const wire = { id: envelope.id, response };
+      // Transfer a read's buffer instead of copying it; it is the only response
+      // that owns a large buffer.
+      if (response.ok && response.result.kind === 'read') {
+        scope.postMessage(wire, [response.result.bytes]);
+        return;
+      }
+      scope.postMessage(wire);
+    },
+  );
 });

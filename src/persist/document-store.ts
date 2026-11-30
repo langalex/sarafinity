@@ -166,11 +166,17 @@ export class DocumentStore {
     await this.io.open({ name: tempName });
     await this.io.truncate({ name: tempName }, 0);
     await this.io.append({ name: tempName }, bytes);
-    // Read the temp back and write it over the target. This is not a single
-    // atomic rename — OPFS has one, but the injected IoClient is name-based and
-    // a platform-specific `move` is not part of this build's protocol — so the
-    // checkpoint is safe against a crash by ordering: the target is only touched
-    // after the complete temp file exists.
+    // Read the complete temp file back before touching the target, so a failure
+    // while *building* the checkpoint cannot damage the document. Then rewrite
+    // the target and delete the temp.
+    //
+    // This is **not** a single atomic replace. OPFS exposes `move()` for that,
+    // but it is absent from this repo's TS lib and the name-based `IoClient`
+    // protocol has no move operation, so a crash *between* the truncate and the
+    // append below leaves the target empty. The window is small (one read and one
+    // append) but real; closing it needs a `move` operation in the worker
+    // protocol, which is recorded as an M4 follow-up in docs/ARCHITECTURE.md. Do
+    // not describe this as atomic.
     const written = await this.io.read({ name: tempName }, 0, bytes.byteLength);
     await this.io.truncate({ name: this.name }, 0);
     await this.io.append({ name: this.name }, written);

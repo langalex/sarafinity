@@ -1,13 +1,19 @@
 # Architecture
 
 **This document describes the code as it exists today.** It covers M1 (the
-infinite canvas) and the M2 work landed so far: the scene model, ops, undo, the
+infinite canvas), the M2 work landed so far (the scene model, ops, undo, the
 spatial index, the style table, the pen geometry pipeline, and the drawing
-vertical slice (tool → commit → dirty tiles → overlay). Modules listed in the
-plan's map (§4.1) but not described here do not exist yet. If this doc and the
-source disagree, the doc is wrong.
+vertical slice: tool → commit → dirty tiles → overlay), and the M4 persistence
+foundation (the `.srfn` codec, the journal, autosave, and the OPFS I/O worker).
+Modules listed in the plan's map (§4.1) but not described here do not exist yet.
+If this doc and the source disagree, the doc is wrong.
 
-## Status: M2 in progress — the pen draws end to end, with a colour tray
+## Status: M2 drawing + M4 persistence foundation
+
+The pen draws end to end with a colour tray, and the document now survives a
+reload. Under the drawing layer sit a checksummed binary container, an autosave
+journal, and an OPFS worker; a stroke committed to the scene is appended to the
+file within the 400 ms debounce and replayed on the next open.
 
 The repository contains the toolchain, the camera, tile math, a tile cache, a
 single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
@@ -29,6 +35,13 @@ bench, and:
   write the active tool's colour through `tool-settings`.
 - **ADR 0007** — the document canvas is paper white, so the plan's default black
   ink is visible on first launch.
+- **`src/persist/`** — the `.srfn` container codec (header, footer, manifest,
+  bucketed objects, framed journal), a fuzz-tested parser, the lazy open index,
+  the autosave policy, a scene↔container bridge, the document file protocol, and
+  an OPFS I/O worker with validated messages.
+- **ADR 0008** — the container's footer is fixed after the manifest and the
+  journal appends to EOF, so a flush is one pure append and recovery is
+  arithmetic rather than a scan of the file's tail.
 
 **What draws today:** the default app is the pen on an empty canvas. A pointer
 drag commits a stroke, which invalidates its tiles and rasterizes into the shared
@@ -37,10 +50,18 @@ work. `p` and `e` switch between the pen and the whole-stroke eraser, which
 removes any stroke its probe touches and is undoable like a commit. The colour
 tray (M2-11) is docked at the bottom: one tap selects a palette swatch for the
 active tool, and `1`–`9`/`0` do the same from the keyboard. `?mode=bench` keeps
-the M1 synthetic-document bench for measuring composite cost. What is **not**
-built: pen presets (M2-10), the shade sheet and size/opacity UI (M2-12…M2-14),
-and persistence (M4). A tap commits nothing — the dot's appearance is an open
-product question, not an oversight.
+the M1 synthetic-document bench for measuring composite cost.
+
+**Persistence:** on boot the app opens (or creates) a `.srfn` document in OPFS
+and attaches autosave. Every committed edit — a stroke, an erase, an undo, a
+redo — is journaled through the store's edit observer, appended within the
+debounce, and replayed on the next open, so a reload brings the ink back. What is
+**not** built: pen presets' golden images (M2-10), the shade sheet and
+size/opacity UI (M2-12…M2-14), lazy per-bucket hydration into the live renderer
+(the parser exposes the summary index, but the app opens the whole document), the
+container tile-cache section, File System Access pickers, multi-tab locking, and
+import/export UI. A tap commits nothing — the dot's appearance is an open product
+question, not an oversight.
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
 measurement artifacts and could not be trusted. M1 and M2 proceed on the
@@ -393,10 +414,75 @@ Load-bearing rules:
   grown by the style table's maximum half-width — because a tighter rect would
   drop strokes the exact test accepts.
 
+### `src/persist/` — documents that survive a reload
+
+The file format is normative in [`docs/FORMAT.md`](FORMAT.md); this is the code
+that implements it.
+
+| File | Responsibility |
+|---|---|
+| `format/byte-reader.ts`, `byte-writer.ts` | bounds-checked little-endian I/O; a bad length never allocates |
+| `format/crc32.ts` | the zlib CRC-32 every block carries |
+| `format/header.ts`, `footer.ts` | the two fixed 64-byte blocks |
+| `format/manifest.ts` | document id, bucket span, style table |
+| `format/object-codec.ts`, `object-chunk.ts` | SoA geometry encode/decode, bucket grouping, the summary table |
+| `format/journal.ts` | per-record framing with a torn-tail rule |
+| `format/container.ts`, `open.ts` | build/parse the whole file; the summary-first open index |
+| `format/errors.ts` | typed `FileParseError`/`StorageAccessError` and user-facing messages |
+| `journal/journal-buffer.ts` | pending records + LSN assignment + a failed-write restore |
+| `service.ts` | autosave policy: debounce, retry, checkpoint trigger, recovery count |
+| `snapshot.ts` | the scene↔container bridge (only file that knows both worlds) |
+| `document-store.ts` | create / open / append / checkpoint over an `IoClient` |
+| `io/protocol.ts` | validated request/response unions shared by both sides |
+| `io/opfs-store.ts` | OPFS range reads and appends, one handle per document |
+| `io/handler.ts`, `io.worker.ts` | the worker: validate, dispatch, reply with the id |
+| `io/client.ts`, `io/worker-factory.ts` | the main-thread RPC and the real worker |
+
+Load-bearing rules:
+
+- **A flush is one append.** The footer is fixed after the manifest (ADR 0008);
+  journal records append to EOF. Nothing before the append point is written, so a
+  crash leaves only a torn tail, which the per-record checksum detects. A torn
+  tail is *not* an error — the intact prefix replays, and the open path truncates
+  the file back to it before the next append.
+- **The footer offset is derived, not scanned.** It is `64 + frameLength(meta)`,
+  so a wrong header pointer is recoverable by arithmetic instead of a backward
+  scan that a large journal would defeat.
+- **Counts are capped before allocation.** A hostile length field costs one
+  comparison; the fuzz suite asserts no input escapes the parser as anything but
+  a typed error.
+- **Persistence observes the store's one funnel.** `SceneStore.observeEdits`
+  reports every accepted mutation (`add`/`remove`/`apply`), so a commit, an
+  erase, an undo, and a redo are all journaled by construction — a caller cannot
+  forget to journal, and a load (applied before the observer attaches) is never
+  journaled as if it were an edit.
+- **A load's dirty rect is the caller's to invalidate.** The load applies objects
+  through `store.apply`, but the commit path never sees them; the app turns the
+  load's accumulated dirty bbox into queued tiles (`invalidateWorld`), or the
+  store is full and the screen is blank. This was a real bug the reload e2e
+  caught.
+- **The worker holds one store for its life.** A store owns an open OPFS access
+  handle and the platform allows one per file; building a store per request left
+  the previous handle open and the second request failed `STORAGE_LOCKED`. This
+  was the other real bug the e2e run caught.
+- **Checkpoint is not yet atomic.** `DocumentStore.checkpoint` builds a complete
+  temp file, then truncates and rewrites the target. A crash in that final gap
+  loses the document; closing it needs an OPFS `move()` in the worker protocol,
+  which this build does not have (the TS lib omits `move` and the name-based
+  `IoClient` has no rename). It is recorded as a follow-up, not described as
+  atomic.
+- **Every reply echoes its request id.** The client pairs by id, so a reply
+  without one cannot be routed — a defect the protocol round-trip test now pins.
+- **Workers never throw across the boundary.** The handler catches everything and
+  returns a typed `{ ok: false, code, detail }`; the client turns that into a
+  `StorageAccessError`, the same type the OPFS layer throws, so the app has one
+  error vocabulary.
+
 ## Dependency direction
 
 ```
-app     → input, perf, render, camera, scene, tools, shared
+app     → input, perf, render, camera, scene, tools, persist, shared
+persist → scene (ops + types), shared
 input   → camera, tools (types only), shared
 tools   → scene, render (tile math only), camera (types only), shared
 render  → camera, perf, scene (types + pen outline), shared
@@ -448,10 +534,20 @@ Two directions are worth naming because they are one step away from a cycle:
   to end: eighteen named swatches, one-tap selection, and a Sun stroke that
   rasterizes to Sun's hex. The ink assertion compares against the paper colour
   rather than a brightness threshold, so it stays correct on the white document.
-- **No golden-image, fuzz, or canvas raster harness exists yet.** The rasterizer
-  is asserted through its call pattern (state per run, one fill per stroke) and
-  its draw plan; pixel goldens start with M2-10's pen presets, and fuzz with M4's
-  parser.
+- **Fuzz** (fast-check + exhaustive): the container parser is fed every
+  truncation offset, single-bit flips, and absurd length fields, and must never
+  escape as anything but a `FileParseError`. The codec also has a round-trip
+  property test and a protocol round-trip test that pins the request/response
+  envelopes both sides share.
+- **Persistence e2e** (Playwright, real Chromium + OPFS + worker): a committed
+  stroke survives a reload, an undo survives a reload, and a fresh origin starts
+  clean with no console errors. This is the layer that caught the two wiring
+  defects (the missing reply id and the per-request handle) the unit tests could
+  not see.
+- **No golden-image or canvas raster harness exists yet.** The rasterizer is
+  asserted through its call pattern (state per run, one fill per stroke) and its
+  draw plan; pixel goldens start with M2-10's pen presets. Fuzz for the parser
+  (M4) exists.
 
 ## Glossary
 

@@ -224,10 +224,39 @@ export function ioErr(code: StorageErrorCode, detail: string): IoResponse {
   return { ok: false, error: { code, detail } };
 }
 
+/** A request envelope: the caller's id and the request it must echo back. */
+export interface WireRequest {
+  readonly id: number;
+  readonly request: IoRequest;
+}
+
 /** A reply with its request id, as it travels on the wire. */
 export interface WireResponse {
   readonly id: number;
   readonly response: IoResponse;
+}
+
+/**
+ * Validates an untrusted request envelope from the main thread.
+ *
+ * The worker must answer under the same id the caller sent, or the reply cannot
+ * be routed; a message without a usable id is refused rather than answered with
+ * an unroutable reply.
+ *
+ * @param value - The `message` event's data.
+ * @returns The id and request, or `undefined` when the envelope is malformed.
+ */
+export function parseWireRequest(value: unknown): WireRequest | undefined {
+  const record = asRecord(value);
+  if (record === undefined) {
+    return undefined;
+  }
+  const id = record['id'];
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) {
+    return undefined;
+  }
+  const request = parseIoRequest(record['request']);
+  return request === undefined ? undefined : { id, request };
 }
 
 /**
