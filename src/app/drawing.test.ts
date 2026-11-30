@@ -166,8 +166,26 @@ describe('DrawingSession commit', () => {
     expect(session.pendingTileCount()).toBe(0);
   });
 
-  it('cancels a stroke when a second pointer lands, committing nothing', () => {
+  it('cancels a touch stroke when a second finger lands, committing nothing', () => {
     const { session } = harness();
+    // A finger draws, then a second finger arrives: the stroke becomes the pinch.
+    session.router.pointerDown({ id: 1, xPx: 100, yPx: 100, pointerType: 'touch', isDown: true });
+    session.router.pointerMove({
+      id: 1,
+      xPx: 200,
+      yPx: 200,
+      pointerType: 'touch',
+      isDown: true,
+      coalesced: [],
+    });
+    session.router.pointerDown({ id: 2, xPx: 700, yPx: 700, pointerType: 'touch', isDown: true });
+    session.router.pointerUp({ id: 1, xPx: 300, yPx: 300, pointerType: 'touch', isDown: false });
+    expect(session.store.count()).toBe(0);
+  });
+
+  it('commits a pen stroke when a palm lands, because a stylus outranks touch', () => {
+    const { session } = harness();
+    // Plan §8.2: a palm must never void a sentence the Pencil is writing.
     session.router.pointerDown({ id: 1, xPx: 100, yPx: 100, pointerType: 'pen', isDown: true });
     session.router.pointerMove({
       id: 1,
@@ -179,7 +197,7 @@ describe('DrawingSession commit', () => {
     });
     session.router.pointerDown({ id: 2, xPx: 700, yPx: 700, pointerType: 'touch', isDown: true });
     session.router.pointerUp({ id: 1, xPx: 300, yPx: 300, pointerType: 'pen', isDown: false });
-    expect(session.store.count()).toBe(0);
+    expect(session.store.count()).toBe(1);
   });
 });
 

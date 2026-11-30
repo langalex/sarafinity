@@ -16,6 +16,14 @@
  *   never imports scene state, and the app re-interns a style on the next commit
  *   instead.
  *
+ * The width is a **screen-space** size, in CSS pixels, not a world-space one
+ * (ADR 0008). "Size" means how thick the line looks under the pen, which should
+ * not change because the canvas happens to be zoomed. The app converts it to
+ * world units at commit time (`widthPx / zoom`), so a given setting draws the
+ * same on-screen thickness at any zoom; the committed stroke then scales with
+ * zoom like ink on paper. `scene` still stores only world widths — this module
+ * must not import the camera, so the conversion lives at the app's seam.
+ *
  * Storage is a trust boundary (AGENTS.md §14): a value written by an older build
  * or edited by hand must not crash the tray at boot, and a full quota must cost
  * the user persistence, never their choice. Both paths are tested.
@@ -29,9 +37,9 @@ import { isPenPresetId, penPreset, type PenPresetId } from '../scene/index.ts';
 import type { ToolKind } from '../tools/index.ts';
 import { RecentsList } from './recents.ts';
 
-/** Width range in world units. Below 0.5 a stroke is a hairline; above 64 it is a blob. */
-export const MIN_WIDTH_WORLD = 0.5;
-export const MAX_WIDTH_WORLD = 64;
+/** Width range in CSS pixels. Below 0.5 a stroke is a hairline; above 64 it is a blob. */
+export const MIN_WIDTH_PX = 0.5;
+export const MAX_WIDTH_PX = 64;
 /** Opacity floor. Zero would make a stroke invisible while still undoable. */
 export const MIN_OPACITY = 0.05;
 
@@ -39,7 +47,11 @@ export const MIN_OPACITY = 0.05;
 export interface ToolSettings {
   /** Resolved sRGB, `#rrggbb`. This is what becomes a style's colour. */
   readonly colorHex: string;
-  readonly widthWorld: number;
+  /**
+   * Thickness in CSS pixels at the current zoom — screen space, not world space.
+   * The app divides by zoom to store world units (ADR 0008).
+   */
+  readonly widthPx: number;
   readonly opacity: number;
   /**
    * The pen preset (M2-10).
@@ -61,8 +73,16 @@ export interface SettingsState {
   readonly recents: readonly string[];
 }
 
-/** Persisted schema version, so a future migration can recognise old data. */
-export const SETTINGS_VERSION = 1;
+/**
+ * Persisted schema version.
+ *
+ * v1 stored the width as `widthWorld` in world units; v2 stores `widthPx` in
+ * screen pixels (ADR 0008). The numeric value migrates unchanged — a world unit
+ * was one CSS pixel at 100% zoom — so only the field name moved. The storage key
+ * keeps the `.v1` suffix deliberately: it is a stable namespace, and renaming it
+ * would strand every existing user's settings instead of migrating them.
+ */
+export const SETTINGS_VERSION = 2;
 
 /** The storage key. Namespaced so a future app can coexist with this one. */
 const STORAGE_KEY = 'sarafinity.tool-settings.v1';
@@ -76,8 +96,8 @@ const STORAGE_KEY = 'sarafinity.tool-settings.v1';
  */
 export const DEFAULT_TOOL_SETTINGS: SettingsState = {
   activeTool: 'pen',
-  pen: { colorHex: '#1A1A1A', widthWorld: 3, opacity: 1, preset: 'ink' },
-  eraser: { colorHex: '#1A1A1A', widthWorld: 3, opacity: 1, preset: 'ink' },
+  pen: { colorHex: '#1A1A1A', widthPx: 3, opacity: 1, preset: 'ink' },
+  eraser: { colorHex: '#1A1A1A', widthPx: 3, opacity: 1, preset: 'ink' },
   recents: [],
 };
 
@@ -112,17 +132,17 @@ export class InMemorySettingsStorage implements SettingsStorage {
  * Clamps a width into the usable range.
  *
  * A non-finite value falls back to the default rather than to a clamp bound: a
- * `NaN` reaching the style table would be rejected at intern time, and the user
- * would lose their colour change to an unrelated error.
+ * `NaN` converted to world units would be rejected at style intern time, and the
+ * user would lose their colour change to an unrelated error.
  *
- * @param widthWorld - The requested width.
- * @returns A finite width inside `[MIN_WIDTH_WORLD, MAX_WIDTH_WORLD]`.
+ * @param widthPx - The requested width in CSS pixels.
+ * @returns A finite width inside `[MIN_WIDTH_PX, MAX_WIDTH_PX]`.
  */
-export function clampWidthWorld(widthWorld: number): number {
-  if (!Number.isFinite(widthWorld)) {
-    return DEFAULT_TOOL_SETTINGS.pen.widthWorld;
+export function clampWidthPx(widthPx: number): number {
+  if (!Number.isFinite(widthPx)) {
+    return DEFAULT_TOOL_SETTINGS.pen.widthPx;
   }
-  return Math.min(MAX_WIDTH_WORLD, Math.max(MIN_WIDTH_WORLD, widthWorld));
+  return Math.min(MAX_WIDTH_PX, Math.max(MIN_WIDTH_PX, widthPx));
 }
 
 /**
@@ -150,18 +170,29 @@ function readColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && HEX_PATTERN.test(value) ? value : fallback;
 }
 
+/**
+ * Reads the width, falling back to a v1 `widthWorld` field.
+ *
+ * A v1 blob stored the width in world units. One world unit was one CSS pixel at
+ * 100% zoom, so the numeric value carries over unchanged; a v2 `widthPx` wins
+ * when both are present, so a re-saved blob is not re-migrated.
+ */
+function readWidthPx(record: Record<string, unknown>, fallback: number): number {
+  const width = record['widthPx'] ?? record['widthWorld'];
+  return typeof width === 'number' ? clampWidthPx(width) : fallback;
+}
+
 /** Reads a settings group, keeping every valid field and falling back per field. */
 function readToolSettings(value: unknown, fallback: ToolSettings): ToolSettings {
   if (typeof value !== 'object' || value === null) {
     return fallback;
   }
   const record: Record<string, unknown> = { ...value };
-  const width = record['widthWorld'];
   const opacity = record['opacity'];
   const preset = record['preset'];
   return {
     colorHex: readColor(record['colorHex'], fallback.colorHex),
-    widthWorld: typeof width === 'number' ? clampWidthWorld(width) : fallback.widthWorld,
+    widthPx: readWidthPx(record, fallback.widthPx),
     opacity: typeof opacity === 'number' ? clampOpacity(opacity) : fallback.opacity,
     preset: isPenPresetId(preset) ? preset : fallback.preset,
   };
@@ -305,10 +336,10 @@ export class ToolSettingsStore {
    * Sets a tool's width, clamped.
    *
    * @param tool - Which tool to change.
-   * @param widthWorld - The requested width in world units.
+   * @param widthPx - The requested on-screen width in CSS pixels.
    */
-  setWidth(tool: ToolKind, widthWorld: number): void {
-    this.updateTool(tool, { ...this.forTool(tool), widthWorld: clampWidthWorld(widthWorld) });
+  setWidth(tool: ToolKind, widthPx: number): void {
+    this.updateTool(tool, { ...this.forTool(tool), widthPx: clampWidthPx(widthPx) });
   }
 
   /**
@@ -362,7 +393,7 @@ export class ToolSettingsStore {
     const current = this.forTool(tool);
     if (
       current.colorHex === next.colorHex &&
-      current.widthWorld === next.widthWorld &&
+      current.widthPx === next.widthPx &&
       current.opacity === next.opacity &&
       current.preset === next.preset
     ) {

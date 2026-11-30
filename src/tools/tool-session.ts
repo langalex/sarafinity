@@ -119,6 +119,11 @@ export class ToolSession {
    * tray is a between-gestures control, and a mid-gesture change means a caller
    * made a mistake this refuses rather than hides.
    *
+   * Because the style also encodes a zoom-dependent width (ADR 0008),
+   * `activeStyle` deliberately does **not** call this while a stroke is active.
+   * That is what stops a pinch or wheel zoom during a stroke from looking like a
+   * style change and cancelling the ink.
+   *
    * @param styleId - A row already interned in the style table.
    * @throws Error when the id was never interned, which would commit an
    *   unrenderable stroke.
@@ -243,12 +248,23 @@ export class ToolSession {
    * the preview immediately, not only once a gesture starts. That is also why the
    * preview and the commit cannot disagree — both read the same resolution.
    *
+   * **While a stroke is in flight this does not re-resolve.** The frame body
+   * calls this every frame to draw the overlay, and the style resolver now
+   * depends on the camera zoom (ADR 0008: the width is screen-space). Re-resolving
+   * mid-gesture would produce a different style id on a zoom, and `setStyleId`
+   * cancels the stroke in flight — a zoom would silently erase the line under the
+   * pen. The stroke keeps the style it began with, which is also what it will be
+   * committed with; the preview scales that committed world width by the current
+   * zoom, so it still tracks the screen at any zoom.
+   *
    * @throws Error when the style id was never interned; the constructor already
    *   checks this, so a throw here means the table was mutated out from under
    *   the session.
    */
   activeStyle(): StyleSpec {
-    this.syncStyle();
+    if (!this.tool.isActive()) {
+      this.syncStyle();
+    }
     return this.requireStyle(this.currentStyleId);
   }
 

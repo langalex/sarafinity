@@ -225,11 +225,16 @@ camera; `attach.ts` wires listeners.
 - **A second finger cancels the first gesture** and starts a pinch. This is palm
   rejection for the stroke: a palm landing mid-stroke voids the stroke rather
   than dragging the camera.
-- **A pen owns the gesture**; touch input is ignored while a stylus is down, so
-  a resting hand cannot pinch mid-sentence.
+- **A pen owns the gesture**; touch input cannot pinch while a stylus is down, so
+  a resting hand cannot disturb the canvas mid-sentence. Palm touches are tracked
+  so every pointer-lift stays balanced, but they never reach the tool.
 - **A pinch is scale about the focal point, then translate by the focal
   movement.** Applying only the scale makes a two-finger drag slide the document
   away from the fingers.
+- **A hover is not a press.** A `pointermove` with no button down — a mouse
+  crossing the canvas, a hovering Apple Pencil — returns `none` from the
+  recognizer. Touch is the exception: it has no hover state, so a touch move is
+  always contact even when Safari reports `buttons: 0`.
 - **ctrl+wheel is zoom**, because that is how browsers report a trackpad pinch.
 - Handlers use `offsetX/offsetY`, never `getBoundingClientRect`, and never touch
   a canvas (invariant 1).
@@ -239,10 +244,17 @@ camera; `attach.ts` wires listeners.
 - **The tool reports whether the recognizer should also see an event.** A pen
   stroke must not pan the camera; a pinch must not draw. When no tool is mounted
   the camera owns every pointer, which is the bench's behaviour.
-- **A second pointer voids the stroke and disables drawing for the rest of the
+- **A pen outranks touch.** A palm landing while the stylus draws is ignored: it
+  does not cancel the stroke, and `pointercancel` for the palm's id does not
+  either. A pen landing on a touch stroke cancels the touch stroke and takes over.
+- **A second *touch* voids the stroke and disables drawing for the rest of the
   gesture.** Re-armed only when every pointer lifts, so one palm cannot disable
   ink for the session while a stray third finger cannot start a new stroke
-  mid-pinch.
+  mid-pinch. Once the pinch owns the gesture, *both* fingers' moves and lifts are
+  reported to the recognizer — the router returns true for every move of a
+  gesture that is no longer drawing. Swallowing them was a real bug: the stroke
+  was voided but the camera never received a scale or focal delta, so an iPad
+  pinch did nothing.
 - **Coalesced samples are appended once per frame**, read from
   `getCoalescedEvents`; a platform that does not implement it falls back to the
   event's own position, so input still works where coalescing does not.
@@ -282,6 +294,12 @@ camera; `attach.ts` wires listeners.
 - **Switching tools cancels the stroke in progress**, because that gesture
   belongs to the tool that started it; committing it as the new tool would be a
   surprise, and the eraser would otherwise inherit half a pen stroke.
+- **The width is resolved once per gesture and never re-resolved mid-stroke.**
+  The style now depends on the camera zoom (ADR 0008), so `activeStyle` — which
+  the frame body calls every frame for the overlay — returns the stroke's own
+  style while one is in flight instead of re-reading the settings. Otherwise a
+  zoom would produce a new style id and `setStyleId` would cancel the ink under
+  the pen.
 
 ### `src/perf/` — instrumentation
 
@@ -337,6 +355,11 @@ a tool router for input and a `DrawingSession` for the frame body. Its rules:
   region — caught by `drawing-undo-invalidation.test.ts`.
 - **An erase is invalidated the same way a commit is**: the removed strokes' bbox
   at the ideal LOD plus its cached ancestors (ADR 0004).
+- **The tool's screen-space width becomes a world width here.** `createStyleResolver`
+  divides `ToolSettings.widthPx` by the camera zoom when it interns the style
+  (ADR 0008). This is the one place with both the settings and the camera; `scene`
+  stays zoom-agnostic, and the committed stroke keeps the world width the gesture
+  implied.
 
 The **pan filler** rasterizes visible tiles that are not resident: a revealed tile
 has never been drawn, so it is not dirty, it is simply absent. Dirty tiles are
@@ -554,6 +577,7 @@ Two directions are worth naming because they are one step away from a cycle:
 | Term | Meaning |
 |---|---|
 | **World units** | Document space; 1 unit ≈ 1 pt at 100% zoom. |
+| **`widthPx`** | A tool's width setting, in CSS pixels — the on-screen thickness the user wants. Converted to world units at commit zoom (ADR 0008). |
 | **LOD** | Level of detail; a power-of-two tile resolution level. |
 | **Tile** | 512×512 device-pixel cached render of a world-aligned region. |
 | **Dirty bbox** | World rect invalidated by an edit; source of tile invalidation. |

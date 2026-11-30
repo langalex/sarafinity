@@ -108,6 +108,15 @@ raw pointer samples
   → bbox      from the outline, not the centreline
 ```
 
+**The base width is screen-space.** The tool's width setting is in CSS pixels
+(`widthPx`); the app divides it by the camera zoom when it interns the style, so
+`widthWorld = widthPx / zoom` (ADR 0008). A stroke drawn at 4× zoom therefore
+stores a quarter of its setting in world units and looks the same thickness on
+screen as one drawn at 1×. The conversion happens once, at the gesture boundary;
+raster and composite never read the live zoom to scale a committed stroke, which
+is what keeps tiles world-aligned and a stroke identical after pan, zoom, and
+reload.
+
 Two order/shape rules with a real bug behind them:
 
 - **Smooth before resample.** Resampling first collapses a corner to a single
