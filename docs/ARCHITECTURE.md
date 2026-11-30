@@ -207,11 +207,16 @@ camera; `attach.ts` wires listeners.
 - **A second finger cancels the first gesture** and starts a pinch. This is palm
   rejection for the stroke: a palm landing mid-stroke voids the stroke rather
   than dragging the camera.
-- **A pen owns the gesture**; touch input is ignored while a stylus is down, so
-  a resting hand cannot pinch mid-sentence.
+- **A pen owns the gesture**; touch input cannot pinch while a stylus is down, so
+  a resting hand cannot disturb the canvas mid-sentence. Palm touches are tracked
+  so every pointer-lift stays balanced, but they never reach the tool.
 - **A pinch is scale about the focal point, then translate by the focal
   movement.** Applying only the scale makes a two-finger drag slide the document
   away from the fingers.
+- **A hover is not a press.** A `pointermove` with no button down — a mouse
+  crossing the canvas, a hovering Apple Pencil — returns `none` from the
+  recognizer. Touch is the exception: it has no hover state, so a touch move is
+  always contact even when Safari reports `buttons: 0`.
 - **ctrl+wheel is zoom**, because that is how browsers report a trackpad pinch.
 - Handlers use `offsetX/offsetY`, never `getBoundingClientRect`, and never touch
   a canvas (invariant 1).
@@ -221,10 +226,17 @@ camera; `attach.ts` wires listeners.
 - **The tool reports whether the recognizer should also see an event.** A pen
   stroke must not pan the camera; a pinch must not draw. When no tool is mounted
   the camera owns every pointer, which is the bench's behaviour.
-- **A second pointer voids the stroke and disables drawing for the rest of the
+- **A pen outranks touch.** A palm landing while the stylus draws is ignored: it
+  does not cancel the stroke, and `pointercancel` for the palm's id does not
+  either. A pen landing on a touch stroke cancels the touch stroke and takes over.
+- **A second *touch* voids the stroke and disables drawing for the rest of the
   gesture.** Re-armed only when every pointer lifts, so one palm cannot disable
   ink for the session while a stray third finger cannot start a new stroke
-  mid-pinch.
+  mid-pinch. Once the pinch owns the gesture, *both* fingers' moves and lifts are
+  reported to the recognizer — the router returns true for every move of a
+  gesture that is no longer drawing. Swallowing them was a real bug: the stroke
+  was voided but the camera never received a scale or focal delta, so an iPad
+  pinch did nothing.
 - **Coalesced samples are appended once per frame**, read from
   `getCoalescedEvents`; a platform that does not implement it falls back to the
   event's own position, so input still works where coalescing does not.

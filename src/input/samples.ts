@@ -11,6 +11,73 @@ import type { PointerSample } from './gestures.ts';
 import type { CoalescedSample, ToolPointerSample } from './tool-input.ts';
 import type { WheelInput } from './wheel.ts';
 
+/** Which pointer phase a DOM event represents. */
+export type PointerPhase = 'down' | 'move' | 'up';
+
+/**
+ * The pointer-event fields this module reads.
+ *
+ * A structural subset of `PointerEvent`, for the same reason `TileContext` is a
+ * subset of the 2D context: it documents the whole event surface the input layer
+ * touches, and it makes the conversion functions testable under `node`, where a
+ * `PointerEvent` cannot be constructed. A real `PointerEvent` satisfies this
+ * without a cast.
+ */
+export interface PointerEventLike {
+  readonly pointerId: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly pointerType: string;
+  readonly pressure: number;
+  readonly buttons: number;
+  readonly getCoalescedEvents?: () => readonly CoalescedPointerEventLike[];
+}
+
+/** The coalesced-event fields this module reads. */
+export interface CoalescedPointerEventLike {
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly pointerType: string;
+  readonly pressure: number;
+}
+
+/** The wheel-event fields this module reads. */
+export interface WheelEventLike {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly offsetX: number;
+  readonly offsetY: number;
+}
+
+/**
+ * Whether a pointer event represents contact.
+ *
+ * A `pointermove` does not mean "button held": a mouse hovering over the canvas
+ * produces moves with `buttons === 0`, and so does a hovering Apple Pencil. A
+ * move is contact only when the pointer reports a button down, which is the
+ * platform-neutral way to tell a drag from a hover.
+ *
+ * Touch is the exception: it has no hover state, and some Safari versions report
+ * `buttons: 0` on a touch move anyway. Treating that as a release would end a
+ * pan the user is still making, so a touch move is always contact.
+ *
+ * @param event - The pointer event.
+ * @param phase - Which listener produced it.
+ * @returns True when the pointer is down.
+ */
+export function isPointerDown(event: PointerEventLike, phase: PointerPhase): boolean {
+  if (phase === 'up') {
+    return false;
+  }
+  if (phase === 'down') {
+    return true;
+  }
+  return event.pointerType === 'touch' || event.buttons !== 0;
+}
+
 /**
  * Converts a pointer event to a normalized sample.
  *
@@ -18,17 +85,17 @@ import type { WheelInput } from './wheel.ts';
  * `getBoundingClientRect()` — layout reads in an input handler are banned
  * (AGENTS.md §16).
  *
- * @param event - The DOM pointer event.
- * @param isDown - Whether this event represents a press or a release.
+ * @param event - The pointer event.
+ * @param phase - Which listener produced it; a move is not necessarily a press.
  * @returns The sample the recognizer consumes.
  */
-export function toPointerSample(event: PointerEvent, isDown: boolean): PointerSample {
+export function toPointerSample(event: PointerEventLike, phase: PointerPhase): PointerSample {
   return {
     id: event.pointerId,
     xPx: event.offsetX,
     yPx: event.offsetY,
     pointerType: normalizePointerType(event.pointerType),
-    isDown,
+    isDown: isPointerDown(event, phase),
   };
 }
 
@@ -40,18 +107,21 @@ export function toPointerSample(event: PointerEvent, isDown: boolean): PointerSa
  * tool append every intermediate sample on a 120 Hz Pencil without allocating a
  * listener per sample (plan §8.1).
  *
- * @param event - The DOM pointer event.
+ * @param event - The pointer event.
  * @param isDown - Whether this event is a press or a release.
  * @param includeCoalesced - Read the coalesced batch; false for down/up, where
  *   the only sample that matters is the event's own position.
  * @returns The sample the router consumes.
  */
 export function toToolSample(
-  event: PointerEvent,
+  event: PointerEventLike,
   isDown: boolean,
   includeCoalesced: boolean,
 ): ToolPointerSample {
   const coalesced = includeCoalesced ? readCoalesced(event) : [];
+  // A tool sample's perf-sensitive path reads only the fields it needs; the
+  // conditional spreads keep an absent pressure or batch absent rather than
+  // explicitly `undefined`, which `exactOptionalPropertyTypes` rejects.
   return {
     id: event.pointerId,
     xPx: event.offsetX,
@@ -71,7 +141,7 @@ export function toToolSample(
  * Returning an empty array lets the router fall back to the event position, so
  * input still works where coalescing does not.
  */
-function readCoalesced(event: PointerEvent): readonly CoalescedSample[] {
+function readCoalesced(event: PointerEventLike): readonly CoalescedSample[] {
   if (typeof event.getCoalescedEvents !== 'function') {
     return [];
   }
@@ -94,7 +164,9 @@ function readCoalesced(event: PointerEvent): readonly CoalescedSample[] {
  * width input (plan §8.4: some devices report no pressure at all), so anything
  * else is treated as "no pressure" and the stroke stays flat.
  */
-function pressureOf(event: PointerEvent): { readonly pressure?: number } {
+function pressureOf(event: Pick<PointerEventLike, 'pointerType' | 'pressure'>): {
+  readonly pressure?: number;
+} {
   if (event.pointerType !== 'pen') {
     return {};
   }
@@ -107,10 +179,10 @@ function pressureOf(event: PointerEvent): { readonly pressure?: number } {
 /**
  * Converts a wheel event to normalized input.
  *
- * @param event - The DOM wheel event.
+ * @param event - The wheel event.
  * @returns The wheel input the classifier consumes.
  */
-export function toWheelInput(event: WheelEvent): WheelInput {
+export function toWheelInput(event: WheelEventLike): WheelInput {
   return {
     deltaX: event.deltaX,
     deltaY: event.deltaY,
