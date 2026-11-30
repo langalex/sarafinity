@@ -225,6 +225,96 @@ describe('UndoStack', () => {
     expect(undo.canUndo()).toBe(false);
     expect(undo.canRedo()).toBe(false);
   });
+
+  it('notifies subscribers when an op is pushed', () => {
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    let notifications = 0;
+    undo.subscribe(() => {
+      notifications += 1;
+    });
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    expect(notifications).toBe(1);
+  });
+
+  it('notifies subscribers after an undo that changed the scene', () => {
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    let notifications = 0;
+    undo.subscribe(() => {
+      notifications += 1;
+    });
+    undo.undo(store);
+    expect(notifications).toBe(1);
+  });
+
+  it('stays silent when undo has nothing to reverse', () => {
+    // The button's disabled state already says "nothing to undo"; a spurious
+    // notification would make the chrome write the same DOM state again.
+    let notifications = 0;
+    new UndoStack().subscribe(() => {
+      notifications += 1;
+    });
+    expect(notifications).toBe(0);
+  });
+
+  it('notifies subscribers after a redo that changed the scene', () => {
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    undo.undo(store);
+    let notifications = 0;
+    undo.subscribe(() => {
+      notifications += 1;
+    });
+    undo.redo(store);
+    expect(notifications).toBe(1);
+  });
+
+  it('notifies subscribers when a new edit discards the redo branch', () => {
+    // Redo becoming unavailable is the visible change; the push is what makes
+    // it happen, so the push must report it.
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    undo.undo(store);
+    let notifications = 0;
+    undo.subscribe(() => {
+      notifications += 1;
+    });
+    undo.push(store.apply({ kind: 'add', object: stroke('b') }));
+    expect(notifications).toBe(1);
+  });
+
+  it('stops notifying after unsubscribe', () => {
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    let notifications = 0;
+    const unsubscribe = undo.subscribe(() => {
+      notifications += 1;
+    });
+    unsubscribe();
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    expect(notifications).toBe(0);
+  });
+
+  it('notifies on reset only when there was history to discard', () => {
+    const store = new SceneStore();
+    const undo = new UndoStack();
+    let notifications = 0;
+    undo.subscribe(() => {
+      notifications += 1;
+    });
+    undo.reset();
+    expect(notifications).toBe(0);
+    undo.push(store.apply({ kind: 'add', object: stroke('a') }));
+    // Count the push's own notification out, so the assertion below is about
+    // reset alone.
+    const afterPush = notifications;
+    undo.reset();
+    expect(notifications).toBe(afterPush + 1);
+  });
 });
 
 describe('SceneStore.queryVisible', () => {

@@ -224,6 +224,90 @@ describe('DrawingSession undo', () => {
     const { session } = harness();
     expect(session.undoOne(camera)).toBe(false);
   });
+
+  it('refuses to undo while a pen stroke is in progress', () => {
+    // Plan §6.5: "no undo during an active stroke; finish stroke first." Undo
+    // cannot reach the stroke being collected, so applying it would remove the
+    // previous stroke while new ink is still being drawn — a state the user
+    // never asked for and the overlay cannot explain.
+    const { session } = harness();
+    drawStroke(session, 100, 100);
+    session.router.pointerDown({ id: 2, xPx: 300, yPx: 300, pointerType: 'pen', isDown: true });
+    session.router.pointerMove({
+      id: 2,
+      xPx: 400,
+      yPx: 400,
+      pointerType: 'pen',
+      isDown: true,
+      coalesced: [],
+    });
+    expect(session.undoOne(camera)).toBe(false);
+    expect(session.store.count()).toBe(1);
+  });
+
+  it('refuses to redo while a pen stroke is in progress', () => {
+    const { session } = harness();
+    drawStroke(session, 100, 100);
+    session.undoOne(camera);
+    session.router.pointerDown({ id: 2, xPx: 300, yPx: 300, pointerType: 'pen', isDown: true });
+    expect(session.redoOne(camera)).toBe(false);
+    expect(session.store.count()).toBe(0);
+  });
+
+  it('undoes again once the in-progress stroke has been cancelled', () => {
+    const { session } = harness();
+    drawStroke(session, 100, 100);
+    session.router.pointerDown({ id: 2, xPx: 300, yPx: 300, pointerType: 'pen', isDown: true });
+    expect(session.undoOne(camera)).toBe(false);
+    session.router.pointerCancel(2);
+    expect(session.undoOne(camera)).toBe(true);
+    expect(session.store.count()).toBe(0);
+  });
+
+  it('refuses to undo while an erase gesture is in progress', () => {
+    // The eraser applies an op per sample, so its gesture is just as active as
+    // a pen stroke and must obey the same rule.
+    const { session } = harness();
+    drawStroke(session, 100, 100);
+    session.setTool('eraser');
+    session.router.pointerDown({ id: 3, xPx: 500, yPx: 500, pointerType: 'pen', isDown: true });
+    // The undo under test targets the earlier stroke, so the guard must fire
+    // before the history is consulted.
+    expect(session.undoOne(camera)).toBe(false);
+    expect(session.store.count()).toBe(1);
+    session.router.pointerUp({ id: 3, xPx: 500, yPx: 500, pointerType: 'pen', isDown: false });
+    expect(session.undoOne(camera)).toBe(true);
+  });
+
+  it('wakes the frame loop when the undo button changed the scene', () => {
+    // The tile queue only queues; it never schedules. The button path must wake
+    // the loop exactly as the keyboard path does, or undone ink stays on screen
+    // until some unrelated input schedules a frame.
+    const harnessed = harness();
+    drawStroke(harnessed.session, 100, 100);
+    harnessed.session.drainDirtyTiles(Number.POSITIVE_INFINITY, 0);
+    const before = harnessed.frames;
+    harnessed.session.undoOne(camera);
+    expect(harnessed.frames).toBeGreaterThan(before);
+  });
+
+  it('does not wake the loop for an undo that changed nothing', () => {
+    const harnessed = harness();
+    harnessed.session.drainDirtyTiles(Number.POSITIVE_INFINITY, 0);
+    const before = harnessed.frames;
+    expect(harnessed.session.undoOne(camera)).toBe(false);
+    expect(harnessed.frames).toBe(before);
+  });
+
+  it('wakes the frame loop when the redo button re-applied an edit', () => {
+    const harnessed = harness();
+    drawStroke(harnessed.session, 100, 100);
+    harnessed.session.undoOne(camera);
+    harnessed.session.drainDirtyTiles(Number.POSITIVE_INFINITY, 0);
+    const before = harnessed.frames;
+    harnessed.session.redoOne(camera);
+    expect(harnessed.frames).toBeGreaterThan(before);
+  });
 });
 
 describe('DrawingSession preview', () => {

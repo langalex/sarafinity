@@ -61,6 +61,7 @@ import {
 } from '../tool-settings/index.ts';
 import { ToolInputRouter, type ToolHost } from '../input/index.ts';
 import { DirtyTileQueue, type TileProducer } from './dirty-tile-queue.ts';
+import { createHistoryCommands } from './undo-invalidation.ts';
 import type { WorldRect } from '../shared/index.ts';
 
 /**
@@ -116,6 +117,22 @@ export interface DrawingSession {
   undoOne(camera: CameraState): boolean;
   /** Re-applies one undone edit and dirties the tiles it touches. */
   redoOne(camera: CameraState): boolean;
+  /** True when there is an edit to reverse; drives the undo button. */
+  canUndo(): boolean;
+  /** True when there is an undone edit to re-apply; drives the redo button. */
+  canRedo(): boolean;
+  /**
+   * Subscribes to history-state changes.
+   *
+   * Chrome mirrors `canUndo`/`canRedo` and needs to update exactly when they
+   * change — not per frame (AGENTS.md §10) and not through a framework
+   * (AGENTS.md §7). Forwarded from the undo stack, so a commit, an erase, an
+   * undo, and a redo all report.
+   *
+   * @param listener - Called after every state-changing history operation.
+   * @returns An unsubscribe function.
+   */
+  subscribeHistory(listener: () => void): () => void;
   /** Number of tiles waiting to be rasterized. */
   pendingTileCount(): number;
   /** The tool the next pointer gesture feeds (plan §7, M2-9). */
@@ -404,6 +421,7 @@ interface SessionPieces {
 function assembleSession(pieces: SessionPieces): DrawingSession {
   const { router, store, styles, undo, queue, rasterizer, session, eraser } = pieces;
   const { settings, toolState, camera, requestFrame } = pieces;
+  const history = createHistoryCommands({ undo, store, queue, router, requestFrame });
   return {
     router,
     store,
@@ -423,27 +441,15 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
     previewPoints: () => session.previewPoints(),
     activeStyle: () => session.activeStyle(),
     isDrawing: () => session.isDrawing(),
-    undoOne: (current: CameraState): boolean => undoEdit(undo, store, queue, current),
-    redoOne: (current: CameraState): boolean => redoEdit(undo, store, queue, current),
+    undoOne: (current: CameraState): boolean => history.undo(current),
+    redoOne: (current: CameraState): boolean => history.redo(current),
+    canUndo: () => undo.canUndo(),
+    canRedo: () => undo.canRedo(),
+    subscribeHistory: (listener: () => void): (() => void) => undo.subscribe(listener),
     pendingTileCount: () => queue.size(),
     activeTool: () => toolState.current,
     setTool: (tool: ToolKind): void => {
-      if (toolState.current === tool) {
-        return;
-      }
-      // A stroke in progress belongs to the tool that started it; switching
-      // mid-gesture must discard it rather than commit it as the new tool.
-      session.cancel();
-      toolState.current = tool;
-      // Keep the tray's target in step: colour is per tool, so switching tools
-      // must move both the selection highlight and the next stroke's colour.
-      settings.setActiveTool(tool);
-      if (tool !== 'eraser') {
-        // The cursor belongs to the eraser; leaving it drawn after a switch
-        // reads as a stale ring following the pointer.
-        toolState.cursor = null;
-      }
-      requestFrame();
+      selectTool({ session, toolState, settings, requestFrame }, tool);
     },
     eraserRadiusWorld: () => DEFAULT_ERASER_RADIUS_WORLD,
     eraserOverInk: (point: WorldPoint): boolean => eraser.wouldEraseAt(point),
@@ -454,6 +460,43 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
     eraserCursor: () => toolState.cursor ?? undefined,
     settings: () => settings,
   };
+}
+
+/** Collaborators tool switching needs. */
+interface ToolSelectionDeps {
+  readonly session: ToolSession;
+  readonly toolState: ToolSelection;
+  readonly settings: ToolSettingsStore;
+  readonly requestFrame: () => void;
+}
+
+/**
+ * Switches the active tool.
+ *
+ * Three rules, in order:
+ *
+ * 1. **A stroke in progress belongs to the tool that started it.** Switching
+ *    mid-gesture discards it rather than committing it as the new tool.
+ * 2. **The settings store follows the tool**, because colour is per tool: the
+ *    tray's highlight and the next stroke's colour must move together.
+ * 3. **Leaving the eraser hides its cursor**, or the ring follows the pointer
+ *    as stale chrome.
+ *
+ * @param deps - The tool session, selection, settings, and frame wake.
+ * @param tool - The tool to select.
+ */
+function selectTool(deps: ToolSelectionDeps, tool: ToolKind): void {
+  const { session, toolState, settings, requestFrame } = deps;
+  if (toolState.current === tool) {
+    return;
+  }
+  session.cancel();
+  toolState.current = tool;
+  settings.setActiveTool(tool);
+  if (tool !== 'eraser') {
+    toolState.cursor = null;
+  }
+  requestFrame();
 }
 
 /** Collaborators the tool host needs; bundled to stay inside the §6 param limit. */
@@ -535,41 +578,6 @@ function createToolHost(deps: ToolHostDeps): ToolHost {
     isDrawing: () => (toolState.current === 'eraser' ? erasePoint !== null : session.isDrawing()),
     requestFrame,
   };
-}
-
-/** Reverses one edit, dirtying the tiles its object occupied. */
-function undoEdit(
-  undo: UndoStack,
-  store: SceneStore,
-  queue: DirtyTileQueue,
-  camera: CameraState,
-): boolean {
-  // Discard the rect accumulated by earlier edits first. The store unions every
-  // edit's bbox into one rect that a *frame* consumes; when no frame has run
-  // between two undos, that rect still holds the previous edit's bbox, and
-  // reading after the undo would invalidate the wrong tiles.
-  store.takeDirty();
-  if (!undo.undo(store)) {
-    return false;
-  }
-  // Read the rect the undo itself produced, which is what changed on screen.
-  queue.pushRect(store.takeDirty(), idealLod(camera));
-  return true;
-}
-
-/** Re-applies one undone edit, dirtying the tiles its object occupies. */
-function redoEdit(
-  undo: UndoStack,
-  store: SceneStore,
-  queue: DirtyTileQueue,
-  camera: CameraState,
-): boolean {
-  store.takeDirty();
-  if (!undo.redo(store)) {
-    return false;
-  }
-  queue.pushRect(store.takeDirty(), idealLod(camera));
-  return true;
 }
 
 /** A deterministic id factory: sortable and stable, no clock (AGENTS.md §6). */
