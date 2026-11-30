@@ -31,6 +31,7 @@ function makeOptions(overrides: Partial<ToolOptions>): ToolOptions {
     styleId: 3,
     widthWorld: 4,
     seed: 11,
+    preset: 'ink',
     ...overrides,
   };
 }

@@ -23,7 +23,7 @@
  * per tile is O(points) and is what the 4 ms raster budget is checked against.
  */
 
-import { buildOutline } from '../scene/index.ts';
+import { buildOutline, penPreset, type PenPresetId } from '../scene/index.ts';
 import type { PenStroke } from '../scene/index.ts';
 import type { TileKey } from './tile-key.ts';
 import { tileWorldRect } from './tile-key.ts';
@@ -53,14 +53,25 @@ export function cullToTile(stroke: PenStroke, tile: TileKey): boolean {
  * followed by a single nonzero-winding `fill()` — the plan's answer to
  * self-intersection (§7.1).
  *
+ * The pressure floor comes from the style's preset (M2-10), so the outline
+ * rebuilt here is the same one `buildPenStroke` measured the bbox from. Using a
+ * different floor would paint ink outside the bbox the spatial index holds, which
+ * shows up as a clipped edge at tile boundaries.
+ *
  * @param stroke - The stroke to trace.
  * @param widthWorld - Stroke width in world units, from the style table.
  * @param tile - The tile being rasterized; its origin is subtracted.
+ * @param preset - The style's preset; omitted means the default floor.
  * @returns The polygon in tile-local units, or an empty array when the geometry
  *   has no direction.
  * @throws RangeError when the width is not positive or the geometry is malformed.
  */
-export function outlineInTileSpace(stroke: PenStroke, widthWorld: number, tile: TileKey): number[] {
+export function outlineInTileSpace(
+  stroke: PenStroke,
+  widthWorld: number,
+  tile: TileKey,
+  preset?: PenPresetId,
+): number[] {
   const { xs, ys, pressure } = stroke.geometry;
   const points: number[] = [];
   for (let index = 0; index < xs.length; index += 1) {
@@ -69,6 +80,7 @@ export function outlineInTileSpace(stroke: PenStroke, widthWorld: number, tile: 
   const outline = buildOutline({
     points,
     widthWorld,
+    ...(preset === undefined ? {} : { pressureFloor: penPreset(preset).pressureFloor }),
     ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
   });
   if (outline.length === 0) {

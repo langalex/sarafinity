@@ -16,6 +16,7 @@ import type { TileKey } from './tile-key.ts';
 import { tileWorldRect } from './tile-key.ts';
 import { projectBlitRect } from './compositor.ts';
 import { applyDevicePixelTransform } from './canvas-layer.ts';
+import { CANVAS_BACKGROUND } from './scene-rasterizer.ts';
 import { visibleTiles } from './tile-key.ts';
 import { idealLod } from './tile-key.ts';
 
@@ -30,7 +31,7 @@ export interface Renderer {
 export class NullRenderer implements Renderer {
   render(ctx: CanvasRenderingContext2D, camera: CameraState): void {
     applyDevicePixelTransform(ctx, camera.dpr);
-    ctx.fillStyle = '#14141a';
+    ctx.fillStyle = CANVAS_BACKGROUND;
     ctx.fillRect(0, 0, camera.viewportWidthPx, camera.viewportHeightPx);
   }
 
@@ -60,7 +61,7 @@ export class DebugTileRenderer implements Renderer {
 
   render(ctx: CanvasRenderingContext2D, camera: CameraState): void {
     applyDevicePixelTransform(ctx, camera.dpr);
-    ctx.fillStyle = '#14141a';
+    ctx.fillStyle = CANVAS_BACKGROUND;
     ctx.fillRect(0, 0, camera.viewportWidthPx, camera.viewportHeightPx);
 
     const tiles = visibleTiles(camera, this.overscanRings);

@@ -40,10 +40,10 @@ export interface CursorDisc {
   readonly radiusWorld: number;
 }
 
-/** Ring colour when the probe is over empty canvas. */
-const IDLE_STROKE = '#8a8aa0';
+/** Ring colour when the probe is over empty canvas; dark enough for paper. */
+const IDLE_STROKE = '#5a5a70';
 /** Ring colour when the probe would erase something; high-contrast on the ink. */
-const ACTIVE_STROKE = '#ff6b5a';
+const ACTIVE_STROKE = '#d92b1f';
 /** Idle ring weight in CSS pixels. */
 const IDLE_WIDTH_PX = 1;
 /** Active ring weight in CSS pixels; thicker *and* recoloured (AGENTS.md §15). */

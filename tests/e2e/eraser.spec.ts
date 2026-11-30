@@ -21,7 +21,7 @@ async function inkPixelCount(page: Page): Promise<number> {
       throw new Error('scene context missing');
     }
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const BACKGROUND = { r: 0x14, g: 0x14, b: 0x1a };
+    const BACKGROUND = { r: 0xff, g: 0xff, b: 0xff };
     const TOLERANCE = 3;
     let ink = 0;
     for (let index = 0; index < data.length; index += 4) {
@@ -92,7 +92,7 @@ test('the eraser removes committed ink', async ({ page }) => {
     .toBeGreaterThan(40);
 
   // `e` selects the eraser (plan §7.5 keyboard shortcuts).
-  await page.locator('#app > div').focus();
+  await page.locator('#app > div[tabindex]').focus();
   await page.keyboard.press('e');
 
   // Drag across the middle of the committed stroke.
@@ -111,7 +111,7 @@ test('undo restores what the eraser removed', async ({ page }) => {
     .poll(async () => inkPixelCount(page), { timeout: 4000, intervals: [50, 100, 200] })
     .toBeGreaterThan(40);
 
-  await page.locator('#app > div').focus();
+  await page.locator('#app > div[tabindex]').focus();
   await page.keyboard.press('e');
   await drawStroke(page);
   await expect
@@ -140,7 +140,7 @@ test('the eraser draws a cursor on the overlay and the pen does not', async ({ p
   await page.waitForTimeout(150);
   expect(await overlayPixelCount(page)).toBe(0);
 
-  await page.locator('#app > div').focus();
+  await page.locator('#app > div[tabindex]').focus();
   await page.keyboard.press('e');
   await page.mouse.move(cx + 4, cy + 4);
   // The cursor is drawn in the frame loop the pointer wakes.

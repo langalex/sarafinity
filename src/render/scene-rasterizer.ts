@@ -25,8 +25,18 @@ import type { SceneObject, StyleSpec } from '../scene/index.ts';
 import { TILE_SIZE_PX, tileWorldRect, type TileKey } from './tile-key.ts';
 import { buildTileDrawPlan, type TileDrawPlan } from './tile-draw-plan.ts';
 
-/** Background behind the document; matches the canvas clear colour (plan §7.6). */
-export const CANVAS_BACKGROUND = '#14141a';
+/**
+ * The document's paper colour, and the canvas clear colour.
+ *
+ * Paper white, not dark chrome. Plan §7.6 fixes the default ink at Black
+ * `#1A1A1A` and Appendix C calls White the opaque "paper" colour, so a
+ * near-black canvas makes the first stroke invisible on first launch — the
+ * opposite of "a kid can draw without touching anything but the canvas". Every
+ * surface that paints the document (the per-tile fill, the composite clear and
+ * the diagnostic renderers' background) reads this one value, so a tile that is
+ * not resident yet never shows as a different colour from its neighbours.
+ */
+export const CANVAS_BACKGROUND = '#FFFFFF';
 
 /**
  * The exact canvas surface `paintPlan` drives.

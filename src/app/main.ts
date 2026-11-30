@@ -73,6 +73,8 @@ export interface App {
   readonly cache: TileCache;
   readonly hud: PerfHud;
   readonly renderer: Renderer;
+  /** Removes the DOM chrome (the palette tray) the app mounted. */
+  readonly detachUi: () => void;
   readonly detachResize: () => void;
 }
 
@@ -96,6 +98,7 @@ export function boot(): () => void {
   app.scheduler.requestFrame();
   return () => {
     app.input.dispose();
+    app.detachUi();
     app.detachResize();
     app.scheduler.stop();
     app.cache.clear();
@@ -154,6 +157,7 @@ function createBenchApp(pieces: AppPieces): App {
     cache,
     hud,
     renderer,
+    detachUi: () => undefined,
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);
     }, scheduler),

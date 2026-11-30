@@ -27,6 +27,7 @@ const STYLE: StyleSpec = {
   opacity: 1,
   widthWorld: 4,
   blend: 'source-over',
+  preset: 'ink',
 };
 
 /** Screen point (xPx, yPx) → the world sample the tool receives. */

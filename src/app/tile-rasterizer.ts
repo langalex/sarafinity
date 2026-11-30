@@ -17,7 +17,7 @@
  */
 
 import type { SyntheticDocument, SyntheticStroke } from '../perf/synthetic-document.ts';
-import { tileWorldRect, TILE_SIZE_PX, type TileKey } from '../render/index.ts';
+import { CANVAS_BACKGROUND, TILE_SIZE_PX, tileWorldRect, type TileKey } from '../render/index.ts';
 import { worldRectIntersects } from '../shared/index.ts';
 
 export interface TileRasterizer {
@@ -47,7 +47,7 @@ export function createTileRasterizer(document: SyntheticDocument): TileRasterize
       const rect = tileWorldRect(key);
       // Reset before every tile: a leftover transform silently offsets content.
       canvas.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      canvas.ctx.fillStyle = '#14141a';
+      canvas.ctx.fillStyle = CANVAS_BACKGROUND;
       canvas.ctx.fillRect(0, 0, TILE_SIZE_PX, TILE_SIZE_PX);
 
       const strokes = strokesInTile(key);
@@ -58,7 +58,7 @@ export function createTileRasterizer(document: SyntheticDocument): TileRasterize
       // The tile's world size maps onto 512 device pixels.
       const scale = TILE_SIZE_PX / (rect.maxXWorld - rect.minXWorld);
       canvas.ctx.setTransform(scale, 0, 0, scale, -rect.minXWorld * scale, -rect.minYWorld * scale);
-      canvas.ctx.strokeStyle = '#e8e8f0';
+      canvas.ctx.strokeStyle = '#1A1A1A';
       canvas.ctx.lineCap = 'round';
       canvas.ctx.lineJoin = 'round';
 

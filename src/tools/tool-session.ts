@@ -61,6 +61,15 @@ export interface ToolSessionOptions {
   readonly z: number;
   /** Read at commit time so invalidation uses the LOD the user is looking at. */
   readonly camera: () => CameraState;
+  /**
+   * Resolves the active style before each gesture, when the caller's settings can
+   * change between strokes (M2-14).
+   *
+   * Absent for a caller with a fixed style — the session then keeps `styleId` for
+   * its whole life. The app supplies it so the tray's changes take effect on the
+   * next stroke without `tools` importing `tool-settings`.
+   */
+  readonly resolveStyleId?: () => StyleId;
 }
 
 /** The result of a gesture that committed nothing; a shared value, not fresh state. */
@@ -84,31 +93,93 @@ const NO_COMMIT: CommitResult = {
  */
 export class ToolSession {
   private readonly options: ToolSessionOptions;
-  private readonly tool: PenTool;
+  /**
+   * The current style id.
+   *
+   * Mutable because the tray changes it between gestures (M2-14). It is read
+   * once per commit, so a change can never reach a stroke already in the store:
+   * the stroke recorded the style row it was built with (plan §7.6 "Changing
+   * color never alters existing artwork").
+   */
+  private currentStyleId: StyleId;
+  private tool: PenTool;
 
   constructor(options: ToolSessionOptions) {
     this.options = options;
-    const style = this.requireStyle(options.styleId);
-    this.tool = new PenTool({
-      nextId: options.nextId,
-      layerId: options.layerId,
-      z: options.z,
-      styleId: options.styleId,
+    this.currentStyleId = options.styleId;
+    this.tool = this.buildTool(options.styleId);
+  }
+
+  /**
+   * Switches the style the next stroke uses.
+   *
+   * The pen tool is rebuilt because it caches the width it was constructed with.
+   * The in-progress stroke belongs to the gesture that started it, so this
+   * cancels any stroke in flight rather than silently re-styling it midway: the
+   * tray is a between-gestures control, and a mid-gesture change means a caller
+   * made a mistake this refuses rather than hides.
+   *
+   * @param styleId - A row already interned in the style table.
+   * @throws Error when the id was never interned, which would commit an
+   *   unrenderable stroke.
+   */
+  setStyleId(styleId: StyleId): void {
+    this.requireStyle(styleId);
+    if (styleId === this.currentStyleId) {
+      return;
+    }
+    this.tool.cancel();
+    this.currentStyleId = styleId;
+    this.tool = this.buildTool(styleId);
+  }
+
+  /**
+   * Re-reads the active style before a gesture, when the caller supplies one.
+   *
+   * This is how the app's per-tool settings reach the session without `tools`
+   * importing `tool-settings` (AGENTS.md §7). The callback is expected to intern
+   * on demand and return an id; it must be cheap, because it runs once per
+   * stroke rather than once per sample.
+   */
+  private syncStyle(): void {
+    const resolve = this.options.resolveStyleId;
+    if (resolve === undefined) {
+      return;
+    }
+    this.setStyleId(resolve());
+  }
+
+  /** Builds the pen tool for a style row. */
+  private buildTool(styleId: StyleId): PenTool {
+    const style = this.requireStyle(styleId);
+    return new PenTool({
+      nextId: this.options.nextId,
+      layerId: this.options.layerId,
+      z: this.options.z,
+      styleId,
       widthWorld: style.widthWorld,
       // A per-session seed is enough for the pen: nothing in the pen pipeline
       // draws random values yet. M3's jittered brushes take a per-stroke seed
       // from here, and it must be deterministic, so it is derived from the id
       // at build time rather than from a clock.
       seed: 0,
+      preset: style.preset,
     });
   }
 
   /**
    * Starts a stroke.
    *
+   * Also the point a settings change is picked up: the style is resolved here,
+   * once per gesture, so a colour chosen while a stroke was in flight cannot
+   * re-style that stroke midway. Resolving at commit instead would let a caller
+   * change colour mid-gesture and get one stroke painted in a style the user
+   * never saw on the overlay.
+   *
    * @param sample - The pointer-down position in world units.
    */
   begin(sample: PenSample): void {
+    this.syncStyle();
     this.tool.begin(sample);
   }
 
@@ -167,12 +238,18 @@ export class ToolSession {
   /**
    * The active style, for the overlay preview.
    *
+   * Resolves through the caller's style callback first, because the overlay
+   * previews the colour the *next* stroke will use: a tray change must show up in
+   * the preview immediately, not only once a gesture starts. That is also why the
+   * preview and the commit cannot disagree — both read the same resolution.
+   *
    * @throws Error when the style id was never interned; the constructor already
    *   checks this, so a throw here means the table was mutated out from under
    *   the session.
    */
   activeStyle(): StyleSpec {
-    return this.requireStyle(this.options.styleId);
+    this.syncStyle();
+    return this.requireStyle(this.currentStyleId);
   }
 
   private requireStyle(styleId: StyleId): StyleSpec {

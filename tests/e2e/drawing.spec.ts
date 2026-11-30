@@ -11,13 +11,13 @@ import { expect, test, type Page } from '@playwright/test';
  */
 
 /**
- * Counts pixels on the scene canvas that are not the background.
+ * Counts pixels on the scene canvas that are not the paper background.
  *
- * The background is `#14141a` (20, 20, 26) and the default ink is `#1a1a1a`
- * (26, 26, 26) — deliberately not pure black (plan Appendix C), and only six
- * levels above the background. A brightness threshold would therefore be both
- * wrong and fragile; this compares against the background colour instead, which
- * is what "ink" actually means here.
+ * The document's paper is `#FFFFFF` and the default ink is `#1a1a1a` (26, 26,
+ * 26) — deliberately not pure black (plan Appendix C), now ~15:1 against the
+ * paper. This compares against the background colour rather than a brightness
+ * threshold, which is what "ink" actually means here and stays correct on a
+ * light canvas.
  */
 async function inkPixelCount(page: Page): Promise<number> {
   return page.evaluate((): number => {
@@ -31,10 +31,10 @@ async function inkPixelCount(page: Page): Promise<number> {
     }
     const { width, height } = canvas;
     const data = ctx.getImageData(0, 0, width, height).data;
-    // Background is #14141a. Antialiased background pixels shimmer by a level or
-    // two, so the comparison allows a small tolerance rather than demanding an
-    // exact match.
-    const BACKGROUND = { r: 0x14, g: 0x14, b: 0x1a };
+    // Paper is #FFFFFF. Antialiased background pixels shimmer by a level or two,
+    // so the comparison allows a small tolerance rather than demanding an exact
+    // match.
+    const BACKGROUND = { r: 0xff, g: 0xff, b: 0xff };
     const TOLERANCE = 3;
     let ink = 0;
     for (let index = 0; index < data.length; index += 4) {

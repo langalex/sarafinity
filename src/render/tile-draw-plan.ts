@@ -81,7 +81,7 @@ export function buildTileDrawPlan(options: DrawPlanOptions): TileDrawPlan {
       missingStyleCount += 1;
       continue;
     }
-    const polygon = outlineInTileSpace(object, style.widthWorld, tile);
+    const polygon = outlineInTileSpace(object, style.widthWorld, tile, style.preset);
     if (polygon.length === 0) {
       continue;
     }

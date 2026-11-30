@@ -23,6 +23,7 @@
  */
 
 import { worldRectFromCorners, type WorldRect } from '../../shared/geometry.ts';
+import { penPreset, type PenPresetId } from '../presets.ts';
 import type { LayerId, ObjectId, PenStroke, StrokeGeometry, StyleId } from '../types.ts';
 import { buildOutline } from './outline.ts';
 import { resampleUniform } from './resample.ts';
@@ -44,6 +45,14 @@ export interface BuildStrokeOptions {
   readonly styleId: StyleId;
   readonly widthWorld: number;
   readonly seed: number;
+  /**
+   * The pen preset that decides the pressure floor (M2-10).
+   *
+   * Optional for the same reason `pressures` is: a caller with no preset (a test
+   * building a nominal stroke) gets the default floor rather than being forced to
+   * name a preset it does not model. The tool always supplies it.
+   */
+  readonly preset?: PenPresetId;
 }
 
 /** Samples closer than this are dropped as noise (plan §7.1). */
@@ -104,6 +113,13 @@ export function buildPenStroke(
   const outline = buildOutline({
     points: toFlatPoints(geometry),
     widthWorld,
+    // Presets differ in how lightly they let the stroke taper (M2-10); the bbox
+    // must come from the same outline the rasterizer will rebuild, so the floor
+    // is applied here identically. Spread, not `pressureFloor: undefined`, because
+    // `exactOptionalPropertyTypes` makes an explicit undefined a type error.
+    ...(options.preset === undefined
+      ? {}
+      : { pressureFloor: penPreset(options.preset).pressureFloor }),
     ...(geometry.pressure === null ? {} : { pressures: Array.from(geometry.pressure) }),
   });
   return {

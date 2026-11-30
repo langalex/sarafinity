@@ -1,5 +1,5 @@
 /**
- * The drawing session as the app mounts it (plan M2-4…M2-8).
+ * The drawing session as the app mounts it (plan M2-4…M2-8, M2-10, M2-11, M2-14).
  *
  * This is the composition root's view of drawing: it owns the scene, the style
  * table, the undo stack, the tool session, and the dirty-tile queue, and it
@@ -15,6 +15,14 @@
  *    composites, then draws the overlay.
  * 3. A commit enqueues its tiles and clears the overlay; the next frame
  *    rasterizes them.
+ *
+ * The one piece of policy here is **how a tool's settings become a style row**.
+ * `scene` owns the deduplicated table; `tool-settings` owns the user's choices;
+ * neither may import the other (AGENTS.md §7 — settings are app state, `scene` is
+ * a leaf). This file is the seam: it interns a `StyleSpec` from the active tool's
+ * settings and hands the resulting id to `ToolSession`. Because interning is
+ * value-deduplicated, drawing the same colour twice reuses one row, and a colour
+ * change touches no existing stroke (plan §7.6).
  *
  * The queue is keyed by tile and drained centre-out, so the tile under the
  * user's focus sharpens first when a zoom or a large edit dirties many tiles
@@ -35,6 +43,7 @@ import {
   UndoStack,
   layerId,
   objectId,
+  penPreset,
   type ObjectId,
   type StyleSpec,
 } from '../scene/index.ts';
@@ -45,14 +54,15 @@ import {
   type ToolKind,
   type WorldPoint,
 } from '../tools/index.ts';
+import {
+  InMemorySettingsStorage,
+  ToolSettingsStore,
+  type ToolSettings,
+} from '../tool-settings/index.ts';
 import { ToolInputRouter, type ToolHost } from '../input/index.ts';
 import { DirtyTileQueue, type TileProducer } from './dirty-tile-queue.ts';
 import type { WorldRect } from '../shared/index.ts';
 
-/** The palette default from plan Appendix C: black ink on first launch. */
-const DEFAULT_INK_HEX = '#1a1a1a';
-/** Pen width in world units; plan §7.5 puts size in tool settings, defaulting small. */
-const DEFAULT_PEN_WIDTH_WORLD = 3;
 /**
  * Eraser radius in world units, about three pen widths.
  *
@@ -62,7 +72,7 @@ const DEFAULT_PEN_WIDTH_WORLD = 3;
  * 100% — roughly a fingertip at typical tablet dpi.
  */
 const DEFAULT_ERASER_RADIUS_WORLD = 12;
-/** Palette default is black; one base layer until layers are user-visible (plan §14.1). */
+/** One base layer until layers are user-visible (ADR 0006). */
 const BASE_LAYER = layerId('base');
 
 /**
@@ -111,6 +121,8 @@ export interface DrawingSession {
   setEraserCursor(point: WorldPoint | null): void;
   /** The eraser cursor's world position, or `undefined` when hidden. */
   eraserCursor(): WorldPoint | undefined;
+  /** The settings store the tray edits; the session re-reads it per commit. */
+  settings(): ToolSettingsStore;
 }
 
 export interface DrawingSessionOptions {
@@ -137,6 +149,14 @@ export interface DrawingSessionOptions {
    * queueing and budget rules are testable without a canvas.
    */
   readonly rasterizer?: TileProducer;
+  /**
+   * The user's per-tool settings.
+   *
+   * Optional so a test that only cares about the commit path can omit it; the
+   * session then builds one on in-memory storage, which behaves exactly like a
+   * fresh install (black ink, ink preset). The app always supplies the real one.
+   */
+  readonly settings?: ToolSettingsStore;
 }
 
 /**
@@ -147,33 +167,29 @@ export interface DrawingSessionOptions {
  */
 export function createDrawingSession(options: DrawingSessionOptions): DrawingSession {
   const { camera, requestFrame, toWorld, onTile } = options;
+  const settings = options.settings ?? createDefaultSettings();
   const store = new SceneStore();
   const styles = new StyleTable();
   const undo = new UndoStack();
-  const styleId = styles.intern({
-    colorHex: DEFAULT_INK_HEX,
-    opacity: 1,
-    widthWorld: DEFAULT_PEN_WIDTH_WORLD,
-    blend: 'source-over',
-  });
+  const styleFor = createStyleResolver(styles, settings);
+  const styleId = styleFor(settings.activeTool());
+  const toolState: ToolSelection = { current: settings.activeTool(), cursor: null };
 
   // The default rasterizer needs an offscreen canvas, absent under `node`; a
   // test injects a producer instead so the queueing rules stay testable.
   const rasterizer = options.rasterizer || createDefaultRasterizer(camera, styles, store);
 
   const queue = new DirtyTileQueue(onTile);
-  const session = new ToolSession({
+  const session = createToolSession({
     store,
     undo,
     styles,
     styleId,
-    nextId: createIdFactory(),
-    layerId: BASE_LAYER,
-    z: 0,
     camera,
+    styleFor,
+    toolState,
   });
   const eraser = createEraser({ store, undo, styles, queue, camera, requestFrame });
-  const toolState: ToolSelection = { current: 'pen', cursor: null };
   const router = new ToolInputRouter(
     createToolHost({ session, eraser, toolState, toWorld, requestFrame, queue, camera }),
   );
@@ -186,10 +202,93 @@ export function createDrawingSession(options: DrawingSessionOptions): DrawingSes
     rasterizer,
     session,
     eraser,
+    settings,
     toolState,
     camera,
     requestFrame,
   });
+}
+
+/** Collaborators {@link createToolSession} closes over. */
+interface ToolSessionPieces {
+  readonly store: SceneStore;
+  readonly undo: UndoStack;
+  readonly styles: StyleTable;
+  readonly styleId: number;
+  readonly camera: () => CameraState;
+  readonly styleFor: (tool: ToolKind) => number;
+  readonly toolState: ToolSelection;
+}
+
+/**
+ * Builds the pen session with a live style callback.
+ *
+ * Extracted from {@link createDrawingSession} for the AGENTS.md §6 function-size
+ * limit. The callback is the whole point of this function: it is how the tray's
+ * per-tool settings reach the tool session without `tools` importing
+ * `tool-settings` (AGENTS.md §7). `ToolSession` reads it once per gesture and on
+ * every `activeStyle`, so the overlay preview and the committed stroke always
+ * agree.
+ */
+function createToolSession(pieces: ToolSessionPieces): ToolSession {
+  const { store, undo, styles, styleId, camera, styleFor, toolState } = pieces;
+  return new ToolSession({
+    store,
+    undo,
+    styles,
+    styleId,
+    nextId: createIdFactory(),
+    layerId: BASE_LAYER,
+    z: 0,
+    camera,
+    resolveStyleId: () => styleFor(toolState.current),
+  });
+}
+
+/**
+ * Interns a tool's current settings into the style table.
+ *
+ * This is the seam described at the top of the file. Three rules it encodes:
+ *
+ * - **Blend is implied by the preset, not chosen freely.** The user picks a
+ *   preset (ink/pencil/marker) and that preset owns the blend mode: a marker is
+ *   always `multiply`. Letting blend float independently would let the UI build a
+ *   "pencil that multiplies", which is not a thing the plan defines.
+ * - **Interning is value-deduplicated**, so the table stays small and a commit
+ *   costs a `Map` lookup in the common case.
+ * - **Nothing is mutated.** An existing stroke holds its own style id; interning
+ *   a new row cannot reach it (plan §7.6).
+ *
+ * @param styles - The document's style table.
+ * @param settings - The user's per-tool settings.
+ * @returns A resolver from tool kind to an interned style id.
+ */
+function createStyleResolver(
+  styles: StyleTable,
+  settings: ToolSettingsStore,
+): (tool: ToolKind) => number {
+  return (tool: ToolKind): number => {
+    const values: ToolSettings = settings.forTool(tool);
+    const preset = penPreset(values.preset);
+    return styles.intern({
+      colorHex: values.colorHex,
+      opacity: values.opacity,
+      widthWorld: values.widthWorld,
+      blend: preset.blend,
+      preset: preset.id,
+    });
+  };
+}
+
+/**
+ * Builds the settings a session uses when the app supplies none.
+ *
+ * In-memory storage means "a fresh install that does not remember": black ink on
+ * the pen, exactly as the real store's defaults. Only a test or a headless caller
+ * takes this path; the app passes the `localStorage`-backed store.
+ */
+function createDefaultSettings(): ToolSettingsStore {
+  return new ToolSettingsStore(new InMemorySettingsStorage());
 }
 
 /** Collaborators the eraser's invalidation path needs. */
@@ -264,6 +363,7 @@ interface SessionPieces {
   readonly rasterizer: TileProducer;
   readonly session: ToolSession;
   readonly eraser: EraserTool;
+  readonly settings: ToolSettingsStore;
   readonly toolState: ToolSelection;
   readonly camera: () => CameraState;
   readonly requestFrame: () => void;
@@ -279,7 +379,7 @@ interface SessionPieces {
  */
 function assembleSession(pieces: SessionPieces): DrawingSession {
   const { router, store, styles, undo, queue, rasterizer, session, eraser } = pieces;
-  const { toolState, requestFrame } = pieces;
+  const { settings, toolState, requestFrame } = pieces;
   return {
     router,
     store,
@@ -305,6 +405,9 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
       // mid-gesture must discard it rather than commit it as the new tool.
       session.cancel();
       toolState.current = tool;
+      // Keep the tray's target in step: colour is per tool, so switching tools
+      // must move both the selection highlight and the next stroke's colour.
+      settings.setActiveTool(tool);
       if (tool !== 'eraser') {
         // The cursor belongs to the eraser; leaving it drawn after a switch
         // reads as a stale ring following the pointer.
@@ -319,6 +422,7 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
       requestFrame();
     },
     eraserCursor: () => toolState.cursor ?? undefined,
+    settings: () => settings,
   };
 }
 

@@ -7,7 +7,7 @@ vertical slice (tool → commit → dirty tiles → overlay). Modules listed in 
 plan's map (§4.1) but not described here do not exist yet. If this doc and the
 source disagree, the doc is wrong.
 
-## Status: M2 in progress — the pen draws end to end
+## Status: M2 in progress — the pen draws end to end, with a colour tray
 
 The repository contains the toolchain, the camera, tile math, a tile cache, a
 single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
@@ -25,16 +25,22 @@ bench, and:
 - **ADR 0003** — rbush and fast-check were added, verified, and recorded.
 - **ADR 0004** — dirty-tile invalidation: eager at the commit-time LOD and its
   cached ancestors, lazy elsewhere.
+- **`src/ui/`** — the colour tray (M2-11): the fixed palette as real buttons that
+  write the active tool's colour through `tool-settings`.
+- **ADR 0007** — the document canvas is paper white, so the plan's default black
+  ink is visible on first launch.
 
 **What draws today:** the default app is the pen on an empty canvas. A pointer
 drag commits a stroke, which invalidates its tiles and rasterizes into the shared
 tile cache; pan and zoom, ctrl+wheel, keyboard pan/zoom, and ctrl+z/y undo/redo
 work. `p` and `e` switch between the pen and the whole-stroke eraser, which
-removes any stroke its probe touches and is undoable like a commit. `?mode=bench`
-keeps the M1 synthetic-document bench for measuring composite cost. What is
-**not** built: pen presets (M2-10), the palette and tool settings UI
-(M2-11…M2-14), and persistence (M4). A tap commits nothing — the dot's
-appearance is an open product question, not an oversight.
+removes any stroke its probe touches and is undoable like a commit. The colour
+tray (M2-11) is docked at the bottom: one tap selects a palette swatch for the
+active tool, and `1`–`9`/`0` do the same from the keyboard. `?mode=bench` keeps
+the M1 synthetic-document bench for measuring composite cost. What is **not**
+built: pen presets (M2-10), the shade sheet and size/opacity UI (M2-12…M2-14),
+and persistence (M4). A tap commits nothing — the dot's appearance is an open
+product question, not an oversight.
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
 measurement artifacts and could not be trusted. M1 and M2 proceed on the
@@ -267,6 +273,23 @@ The generator deliberately spreads geometry over a configurable area. The M0-2
 spike confined every stroke to a single 512-unit square, so it measured one
 pathological tile rather than a document; the bench must not repeat that.
 
+### `src/ui/` — chrome over the canvas
+
+`palette-tray.ts` mounts the fixed palette (plan §7.6, M2-11) as a real
+`role="toolbar"` of `<button>`s: 48 pt targets, 44 pt discs, two rows of nine,
+and an `aria-pressed` plus checkmark selected state. It reads and writes only
+`ToolSettingsStore`, so it never touches scene or camera state and a colour
+change invalidates no tile.
+
+It is plain DOM rather than Svelte, for the same reason the perf HUD is: it is
+static chrome, not reactive scene state, and keeping it out of any framework is
+what makes "frameworks may not live in the frame loop" true by construction. The
+tray is a sibling of the canvas container, not a child, so a tap on a swatch
+cannot also start a stroke on the canvas underneath.
+
+`drawing.ts` keeps `ToolSettingsStore.activeTool` in step on every tool switch, so
+the tray always edits the colour of the tool that will draw next.
+
 ### `src/app/` — composition
 
 `main.ts` picks one of two variants: `createDrawingApp` (default) or
@@ -421,9 +444,10 @@ Two directions are worth naming because they are one step away from a cycle:
   ctrl+wheel without console errors, the idle-loop assertions, and — for
   drawing — that a drag leaves ink, that ctrl+z removes it, that a second
   pointer voiding the stroke leaves none, and that the eraser removes ink, is
-  undoable, and shows its cursor only while selected. The ink assertion compares
-  against the background colour rather than a brightness threshold, because the
-  default ink `#1a1a1a` is only six levels above the `#14141a` background.
+  undoable, and shows its cursor only while selected. The palette is asserted end
+  to end: eighteen named swatches, one-tap selection, and a Sun stroke that
+  rasterizes to Sun's hex. The ink assertion compares against the paper colour
+  rather than a brightness threshold, so it stays correct on the white document.
 - **No golden-image, fuzz, or canvas raster harness exists yet.** The rasterizer
   is asserted through its call pattern (state per run, one fill per stroke) and
   its draw plan; pixel goldens start with M2-10's pen presets, and fuzz with M4's

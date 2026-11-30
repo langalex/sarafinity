@@ -16,10 +16,8 @@
 import type { CameraState } from '../camera/transform.ts';
 import { buildBlitList, projectBlitRect, type BlitEntry, type TileProbe } from './compositor.ts';
 import { applyDevicePixelTransform } from './canvas-layer.ts';
+import { CANVAS_BACKGROUND } from './scene-rasterizer.ts';
 import type { TileKey } from './tile-key.ts';
-
-/** Background behind the tiles; matches the app's dark canvas (plan §7.6). */
-const CANVAS_BACKGROUND = '#14141a';
 
 export interface CompositorSource {
   /** Looks up a resident bitmap, or `undefined`. */

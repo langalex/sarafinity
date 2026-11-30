@@ -17,6 +17,7 @@ const style: StyleSpec = {
   opacity: 0.75,
   widthWorld: 3,
   blend: 'source-over',
+  preset: 'ink',
 };
 
 /**

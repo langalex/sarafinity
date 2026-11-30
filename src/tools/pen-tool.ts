@@ -26,7 +26,7 @@
  */
 
 import { buildPenStroke, type LayerId, type ObjectId, type PenStroke } from '../scene/index.ts';
-import type { StyleId } from '../scene/index.ts';
+import type { PenPresetId, StyleId } from '../scene/index.ts';
 
 /**
  * One pointer sample in world units.
@@ -56,6 +56,13 @@ export interface PenToolOptions {
   readonly widthWorld: number;
   /** Seed stored on the stroke for deterministic re-rasterization (plan §7.2). */
   readonly seed: number;
+  /**
+   * The pen preset, which decides the pressure floor (M2-10).
+   *
+   * Passed straight through to the stroke builder so the committed outline, its
+   * bbox, and the outline the rasterizer rebuilds all use one floor.
+   */
+  readonly preset: PenPresetId;
 }
 
 /**
@@ -214,15 +221,19 @@ export class PenTool {
 
   /** Runs the geometry pipeline over a completed gesture. */
   private build(samples: readonly PenSample[]): PenStroke {
-    const { id, layerId, z, styleId, widthWorld, seed } = {
+    const { id, layerId, z, styleId, widthWorld, seed, preset } = {
       id: this.options.nextId(),
       layerId: this.options.layerId,
       z: this.options.z,
       styleId: this.options.styleId,
       widthWorld: this.options.widthWorld,
       seed: this.options.seed,
+      preset: this.options.preset,
     };
-    return buildPenStroke({ id, layerId, z, styleId, widthWorld, seed }, samples.map(toRawSample));
+    return buildPenStroke(
+      { id, layerId, z, styleId, widthWorld, seed, preset },
+      samples.map(toRawSample),
+    );
   }
 
   private pushSample(sample: PenSample): void {

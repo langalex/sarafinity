@@ -23,6 +23,13 @@ import { screenToWorld } from '../camera/index.ts';
 import { attachInput, type ToolSink } from '../input/index.ts';
 import { toolForShortcut } from '../tools/index.ts';
 import {
+  TOOL_SETTINGS_STORAGE_KEY,
+  ToolSettingsStore,
+  createLocalStorage,
+  findLocalStorage,
+} from '../tool-settings/index.ts';
+import { mountPaletteTray } from '../ui/index.ts';
+import {
   createRasterSurface,
   createSceneRasterizer,
   visibleTiles,
@@ -55,6 +62,7 @@ const RASTER_BUDGET_MS = 4;
 export function createDrawingApp(pieces: AppPieces): App {
   const { shell, sceneCtx, state, cache, renderer, hud, scheduler } = pieces;
   const overlayCtx = getOverlayContext(shell);
+  const settings = createSettingsStore();
   const drawing = createDrawingSession({
     camera: () => state.camera,
     requestFrame: () => {
@@ -62,6 +70,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     },
     toWorld: createToWorld(() => state.camera),
     onTile: cacheTileInto(cache),
+    settings,
   });
 
   const input = attachInput(
@@ -70,6 +79,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     createToolSink(drawing, state),
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
+  const tray = mountPaletteTray({ parent: shell.root, settings });
   scheduler.setFrameHandler(
     createFrameBody({
       state,
@@ -90,12 +100,26 @@ export function createDrawingApp(pieces: AppPieces): App {
     cache,
     hud,
     renderer,
+    detachUi: () => tray.dispose(),
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);
       // A dpr change moves the ideal LOD, so every visible tile is stale.
       scheduler.requestFrame();
     }, scheduler),
   };
+}
+
+/**
+ * Builds the real, persisted settings store.
+ *
+ * `localStorage` is optional at runtime (private mode, a blocked context), so the
+ * adapter folds a missing store into in-memory behaviour: the tray still works,
+ * it just forgets across reloads.
+ */
+function createSettingsStore(): ToolSettingsStore {
+  return new ToolSettingsStore(
+    createLocalStorage(TOOL_SETTINGS_STORAGE_KEY, findLocalStorage() ?? null),
+  );
 }
 
 /**
