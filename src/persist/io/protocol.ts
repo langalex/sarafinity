@@ -85,6 +85,36 @@ type DocumentOnlyKind = 'open' | 'close' | 'exists' | 'delete';
 type RequestReader = (value: Record<string, unknown>) => IoRequest | undefined;
 
 /**
+ * A lookup table keyed by an untrusted string.
+ *
+ * A plain object literal inherits `Object.prototype`, so `table['constructor']`
+ * or `table['hasOwnProperty']` resolves to an inherited function and calling it
+ * runs that function with the untrusted record as an argument — a real dispatch
+ * bug (CodeQL "unvalidated dynamic method call"), not a theoretical one: with a
+ * plain literal, `kind: 'constructor'` returned a bogus request and
+ * `kind: 'hasOwnProperty'` threw. The prototype must be `null` so only the keys
+ * actually defined are reachable.
+ */
+type LookupTable<T> = Readonly<Record<string, T | undefined>>;
+
+/**
+ * Builds a prototype-free lookup table.
+ *
+ * `Object.create(null)` plus explicit assignment is the one way to get a map
+ * whose inherited-name lookups all miss. The casts are inherent to building a
+ * `Record`: this is the documented "typed-array/view or named-invariant" case of
+ * AGENTS.md §3, and the invariant is the null prototype itself.
+ */
+function lookupTable<T>(entries: Readonly<Record<string, T>>): LookupTable<T> {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Object.create(null) has no prototype, which is the whole point; the Record type is a view over it.
+  const table = Object.create(null) as Record<string, T>;
+  for (const [key, value] of Object.entries(entries)) {
+    table[key] = value;
+  }
+  return table;
+}
+
+/**
  * Validates an untrusted request.
  *
  * @param value - Whatever arrived in a message.
@@ -189,7 +219,11 @@ function payloadFree<T extends 'list' | 'persist' | 'estimate'>(kind: T): Reques
   return () => ({ kind });
 }
 
-const READERS: Readonly<Record<string, RequestReader>> = {
+/**
+ * The request readers, by kind. Prototype-free: see {@link LookupTable} — a
+ * plain literal would let `kind: 'constructor'` dispatch to `Object`.
+ */
+const READERS: LookupTable<RequestReader> = lookupTable({
   open: documentOnly('open'),
   close: documentOnly('close'),
   exists: documentOnly('exists'),
@@ -201,7 +235,7 @@ const READERS: Readonly<Record<string, RequestReader>> = {
   list: payloadFree('list'),
   persist: payloadFree('persist'),
   estimate: payloadFree('estimate'),
-};
+});
 
 /**
  * Builds a success response.
@@ -343,8 +377,11 @@ function isNumber(value: unknown): value is number {
 /** One success-payload validator. */
 type SuccessValidator = (payload: Record<string, unknown>) => IoSuccess | undefined;
 
-/** Validators keyed by the payload's kind tag. */
-const SUCCESS_VALIDATORS: Readonly<Record<string, SuccessValidator>> = {
+/**
+ * Validators keyed by the payload's kind tag. Prototype-free for the same
+ * reason as {@link READERS}: the kind tag is untrusted worker data.
+ */
+const SUCCESS_VALIDATORS: LookupTable<SuccessValidator> = lookupTable({
   open: (payload) => sizeSuccess(payload, 'open'),
   append: (payload) => sizeSuccess(payload, 'append'),
   'write-at': (payload) => sizeSuccess(payload, 'write-at'),
@@ -372,7 +409,7 @@ const SUCCESS_VALIDATORS: Readonly<Record<string, SuccessValidator>> = {
     isNumber(payload['usageBytes']) && isNumber(payload['quotaBytes'])
       ? { kind: 'estimate', usageBytes: payload['usageBytes'], quotaBytes: payload['quotaBytes'] }
       : undefined,
-};
+});
 
 /** Builds one of the size-carrying success payloads. */
 function sizeSuccess(
