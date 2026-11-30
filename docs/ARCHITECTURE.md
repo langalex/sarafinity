@@ -421,6 +421,14 @@ Load-bearing rules:
   collinear neighbours, and a spline through collinear points is a straight line,
   so smoothing silently does nothing. This was a real bug, caught by a test that
   asserted the corner bows.
+- **The pipeline's spacing is measured in device pixels, not world units.** Both
+  the input-thinning threshold and the resample step scale by
+  `worldPerPx = 1 / (zoom × dpr)` at commit. A step fixed at one world unit put
+  vertices 16 screen px apart at 16× zoom, so a zoomed-in curve was committed as
+  a chain of straight segments. The tool reads the conversion from the camera
+  through a callback at commit (`PenToolOptions.worldPerPx`), so one tool
+  instance stores each stroke at the zoom it was drawn at; a caller with no
+  camera gets the 1:1 baseline.
 - **Pressure is smoothed with the same parameterisation as position**
   (`catmullRomChannels`), not independently, or the taper shifts relative to the
   shape. Pressure is never fed through the position spline.
@@ -578,6 +586,7 @@ Two directions are worth naming because they are one step away from a cycle:
 |---|---|
 | **World units** | Document space; 1 unit ≈ 1 pt at 100% zoom. |
 | **`widthPx`** | A tool's width setting, in CSS pixels — the on-screen thickness the user wants. Converted to world units at commit zoom (ADR 0008). |
+| **`worldPerPx`** | World units covered by one device pixel at commit, `1 / (zoom × dpr)`. Sets the pen pipeline's thinning and resample spacing, so a stroke stores about one vertex per rendered pixel at any zoom. |
 | **LOD** | Level of detail; a power-of-two tile resolution level. |
 | **Tile** | 512×512 device-pixel cached render of a world-aligned region. |
 | **Dirty bbox** | World rect invalidated by an edit; source of tile invalidation. |

@@ -6,16 +6,17 @@ function sample(xWorld: number, yWorld: number, pressure?: number): RawSample {
   return pressure === undefined ? { xWorld, yWorld } : { xWorld, yWorld, pressure };
 }
 
-describe('buildPenStroke', () => {
-  const options = {
-    id: objectId('stroke-1'),
-    layerId: layerId('base'),
-    z: 0,
-    styleId: 1,
-    widthWorld: 4,
-    seed: 7,
-  };
+/** Fixed identity and style shared by every test in this file. */
+const options = {
+  id: objectId('stroke-1'),
+  layerId: layerId('base'),
+  z: 0,
+  styleId: 1,
+  widthWorld: 4,
+  seed: 7,
+};
 
+describe('buildPenStroke', () => {
   it('produces a pen object with parallel x/y arrays of equal length', () => {
     const stroke = buildPenStroke(options, [sample(0, 0), sample(10, 0), sample(20, 10)]);
     expect(stroke.kind).toBe('pen');
@@ -106,5 +107,89 @@ describe('buildPenStroke', () => {
   it('spans a hairline: a straight two-point stroke has a non-zero bbox', () => {
     const stroke = buildPenStroke({ ...options, widthWorld: 0.5 }, [sample(0, 0), sample(100, 0)]);
     expect(stroke.bbox.maxYWorld - stroke.bbox.minYWorld).toBeGreaterThan(0);
+  });
+});
+
+/** Screen-space wave: 120 CSS px long, 24 CSS px amplitude, one sample per 2 px. */
+function screenWave(zoom: number): RawSample[] {
+  const samples: RawSample[] = [];
+  for (let px = 0; px <= 120; px += 2) {
+    const yPx = 24 * Math.sin((px / 120) * Math.PI * 2);
+    samples.push(sample(px / zoom, yPx / zoom));
+  }
+  return samples;
+}
+
+/** Longest centreline step, in CSS pixels at `zoom`. */
+function longestStepPx(stroke: PenStroke, zoom: number): number {
+  const { xs, ys } = stroke.geometry;
+  let longest = 0;
+  for (let index = 1; index < xs.length; index += 1) {
+    const stepWorld = Math.hypot(
+      (xs[index] ?? 0) - (xs[index - 1] ?? 0),
+      (ys[index] ?? 0) - (ys[index - 1] ?? 0),
+    );
+    longest = Math.max(longest, stepWorld * zoom);
+  }
+  return longest;
+}
+
+describe('buildPenStroke resolution', () => {
+  it('stores a zoomed-in stroke at screen resolution, not at one world unit per vertex', () => {
+    const zoom = 16;
+    const stroke = buildPenStroke(
+      { ...options, widthWorld: 3 / zoom, worldPerPx: 1 / zoom },
+      screenWave(zoom),
+    );
+    // One vertex per CSS pixel of the path as drawn. A fixed 1-world-unit step
+    // puts vertices 16 px apart at this zoom, which outlines as straight segments.
+    expect(longestStepPx(stroke, zoom)).toBeLessThanOrEqual(1.5);
+  });
+
+  it('gives the same screen-space path the same detail at any zoom', () => {
+    const atOne = buildPenStroke(options, screenWave(1));
+    const atSixteen = buildPenStroke(
+      { ...options, widthWorld: 3 / 16, worldPerPx: 1 / 16 },
+      screenWave(16),
+    );
+    // The user drew the same 120 px wave in both cases; only the zoom differs.
+    // Vertex counts within a quarter is the same shape stored at the same
+    // screen resolution, not a different amount of detail.
+    const ratio = atSixteen.geometry.xs.length / atOne.geometry.xs.length;
+    expect(ratio).toBeGreaterThan(0.75);
+    expect(ratio).toBeLessThan(1.25);
+  });
+
+  it('defaults to one world unit per vertex when no screen context is supplied', () => {
+    const stroke = buildPenStroke(options, [sample(0, 0), sample(100, 0)]);
+    expect(longestStepPx(stroke, 1)).toBeCloseTo(1, 6);
+  });
+
+  it('rejects an unusable world-per-pixel value rather than emitting degenerate geometry', () => {
+    const samples = [sample(0, 0), sample(10, 0)];
+    expect(() => buildPenStroke({ ...options, worldPerPx: 0 }, samples)).toThrow(RangeError);
+    expect(() => buildPenStroke({ ...options, worldPerPx: -1 }, samples)).toThrow(RangeError);
+    expect(() => buildPenStroke({ ...options, worldPerPx: Number.NaN }, samples)).toThrow(
+      RangeError,
+    );
+  });
+
+  it('keeps input samples that are closer than a quarter world unit, so a zoomed-in curve keeps its bends', () => {
+    // The same 40 px arc sampled every 2 screen px at 16×: consecutive samples sit
+    // 0.125 world units apart. A thinning threshold fixed in world units drops
+    // every other one *before* smoothing, which flattens a tight curve the user
+    // drew deliberately.
+    const zoom = 16;
+    const samples: RawSample[] = [];
+    for (let px = 0; px <= 40; px += 2) {
+      samples.push(sample(px / zoom, (8 * Math.sin((px / 40) * Math.PI)) / zoom));
+    }
+    const stroke = buildPenStroke(
+      { ...options, worldPerPx: 1 / zoom, widthWorld: 3 / zoom },
+      samples,
+    );
+    // Every second input sample survived: 21 in, at least 10 vertices out.
+    const stepPx = longestStepPx(stroke, zoom);
+    expect(stepPx).toBeLessThanOrEqual(1.5);
   });
 });

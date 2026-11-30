@@ -101,12 +101,24 @@ The shape of the work:
 
 ```
 raw pointer samples
-  → thin      drop samples < 0.25 world units apart, keep first and last
+  → thin      drop samples < 0.25 device pixels apart, keep first and last
   → smooth    centripetal Catmull–Rom, positions and pressure together
-  → resample  uniform arc-length step (1 world unit, widened for very long strokes)
+  → resample  uniform arc-length step (1 device pixel at commit zoom, widened
+              for very long strokes)
   → outline   perpendicular offset both sides, round caps, one closed polygon
   → bbox      from the outline, not the centreline
 ```
+
+**The pipeline's spatial units are device pixels at commit zoom, not world
+units.** `worldPerPx = 1 / (zoom × dpr)` is read at commit and both the thinning
+threshold and the resample step scale by it. The distinction is load-bearing: a
+step fixed at one *world* unit stores vertices sixteen screen pixels apart at
+16× zoom, and the outline then draws a visible chain of straight segments where
+the user drew a curve. Scaling by `worldPerPx` makes a stroke store roughly one
+vertex per device pixel of the tile it rasterizes into, so the same on-screen
+path has the same detail at every zoom. A caller with no camera (the bench, a
+test) gets `worldPerPx = 1`, the 100% CSS-pixel baseline, which is the old
+fixed-step behaviour.
 
 **The base width is screen-space.** The tool's width setting is in CSS pixels
 (`widthPx`); the app divides it by the camera zoom when it interns the style, so

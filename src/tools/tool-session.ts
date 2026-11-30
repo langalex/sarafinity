@@ -169,6 +169,11 @@ export class ToolSession {
       // at build time rather than from a clock.
       seed: 0,
       preset: style.preset,
+      // The tool is rebuilt only when the style changes, but its resolution has
+      // to follow the camera. A callback read at commit is what lets one tool
+      // instance store a 20×-zoom stroke at 20× the world-space detail of a 1×
+      // one without being reconstructed on every zoom.
+      worldPerPx: () => worldPerPxAt(this.options.camera()),
     });
   }
 
@@ -275,4 +280,27 @@ export class ToolSession {
     }
     return style;
   }
+}
+
+/**
+ * World units per device pixel for a camera.
+ *
+ * `worldToScreen` maps one world unit to `zoom` CSS pixels, and a device pixel is
+ * `1 / dpr` of a CSS pixel, so one device pixel covers `1 / (zoom × dpr)` world
+ * units. The scene pipeline turns this into its resample spacing, which is why a
+ * zoomed-in stroke stores proportionally more vertices.
+ *
+ * The guard mirrors the one on the width conversion in `app/drawing.ts`: a
+ * mis-wired camera must not hand `NaN` to the geometry builder, which would
+ * refuse the commit and lose the user's stroke.
+ *
+ * @param camera - The camera at commit.
+ * @returns A finite positive scale, or 1 when the camera is degenerate.
+ */
+function worldPerPxAt(camera: CameraState): number {
+  const scale = camera.zoom * camera.dpr;
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return 1;
+  }
+  return 1 / scale;
 }
