@@ -10,6 +10,8 @@
  * size can be measured on resize, outside the frame loop.
  */
 
+import { CANVAS_BACKGROUND } from '../render/index.ts';
+
 export interface AppShell {
   readonly root: HTMLElement;
   readonly container: HTMLElement;
@@ -33,7 +35,7 @@ export function mountShell(root: HTMLElement): AppShell {
     'position:fixed',
     'inset:0',
     'overflow:hidden',
-    'background:#14141a',
+    `background:${CANVAS_BACKGROUND}`,
     // Safari gestures: no page scroll, no double-tap zoom over the canvas.
     'touch-action:none',
     'overscroll-behavior:none',

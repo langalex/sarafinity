@@ -405,6 +405,9 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
       // mid-gesture must discard it rather than commit it as the new tool.
       session.cancel();
       toolState.current = tool;
+      // Keep the tray's target in step: colour is per tool, so switching tools
+      // must move both the selection highlight and the next stroke's colour.
+      settings.setActiveTool(tool);
       if (tool !== 'eraser') {
         // The cursor belongs to the eraser; leaving it drawn after a switch
         // reads as a stale ring following the pointer.

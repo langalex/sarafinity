@@ -19,6 +19,7 @@ import {
 } from './canvas-compositor.ts';
 import { applyDevicePixelTransform } from './canvas-layer.ts';
 import type { Renderer } from './renderer.ts';
+import { CANVAS_BACKGROUND } from './scene-rasterizer.ts';
 import type { TileCache } from './tile-cache.ts';
 
 export interface TileRendererOptions {
@@ -55,7 +56,7 @@ export class TileRenderer implements Renderer {
   /** Clears the canvas to the background without drawing tiles. */
   renderEmpty(ctx: CanvasRenderingContext2D, camera: CameraState): void {
     applyDevicePixelTransform(ctx, camera.dpr);
-    ctx.fillStyle = '#14141a';
+    ctx.fillStyle = CANVAS_BACKGROUND;
     ctx.fillRect(0, 0, camera.viewportWidthPx, camera.viewportHeightPx);
   }
 

@@ -90,7 +90,14 @@ fill measured 1.2 s for 64 tiles in Chromium — roughly 150 dropped frames.
 
 The pen pipeline in `src/scene/pen/` produces the polygon the scene rasterizer
 fills. It is wired into the frame loop: the default app rasterizes scene objects,
-and the synthetic document is bench-only (`?mode=bench`). The shape of the work:
+and the synthetic document is bench-only (`?mode=bench`).
+
+The document's paper is `CANVAS_BACKGROUND` (`#FFFFFF`, ADR 0007): the per-tile
+fill, the composite clear, and the diagnostic renderers all use that one value, so
+a tile that has not rasterized yet is the same colour as its neighbours. The
+overlay cursor's idle and active rings are darkened to read on a light surface.
+
+The shape of the work:
 
 ```
 raw pointer samples

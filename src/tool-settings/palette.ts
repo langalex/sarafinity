@@ -53,11 +53,11 @@ export interface PaletteEntry {
 }
 
 /**
- * The tray background the palette is measured against.
+ * The tray's panel colour.
  *
- * Matches the canvas background (`render/scene-rasterizer.ts`
- * `CANVAS_BACKGROUND`) so the tray and the document feel like one surface, and so
- * a contrast test written against one value is true of the other.
+ * Dark chrome, deliberately not the document's paper colour: the tray floats over
+ * a white canvas, so a dark panel reads as UI rather than as page, and the white
+ * swatch ring ADR 0005 relies on has 18.35:1 against it.
  */
 export const TRAY_BACKGROUND_HEX = '#14141a';
 

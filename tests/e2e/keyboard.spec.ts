@@ -17,7 +17,7 @@ test('the canvas surface is keyboard focusable', async ({ page }) => {
   // listeners, not the canvases (which are paint targets and must not be focus
   // stops). A negative tabindex would make the whole app unreachable by
   // keyboard, so it must be reachable by Tab from the previous element.
-  const surface = page.locator('#app > div');
+  const surface = page.locator('#app > div[tabindex]');
   await expect(surface).toHaveAttribute('tabindex', '0');
 
   await surface.focus();
@@ -32,7 +32,7 @@ test('arrow keys pan without a pointer and do not scroll the page', async ({ pag
   await page.goto('/');
   await expect(page.locator('canvas[data-layer="scene"]')).toBeVisible();
   // Focus the interactive surface, not the paint target.
-  const surface = page.locator('#app > div');
+  const surface = page.locator('#app > div[tabindex]');
   await surface.focus();
 
   // The window must not scroll: the wheel/arrow handlers preventDefault on a
@@ -52,7 +52,7 @@ test('plus and minus zoom without a pointer', async ({ page }) => {
   page.on('pageerror', (error) => errors.push(error.message));
 
   await page.goto('/?hud=1');
-  await page.locator('#app > div').focus();
+  await page.locator('#app > div[tabindex]').focus();
   await expect(page.locator('.perf-hud')).toContainText('camera');
 
   const readZoom = async (): Promise<number> => {
