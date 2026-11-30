@@ -87,31 +87,26 @@ type RequestReader = (value: Record<string, unknown>) => IoRequest | undefined;
 /**
  * A lookup table keyed by an untrusted string.
  *
- * A plain object literal inherits `Object.prototype`, so `table['constructor']`
- * or `table['hasOwnProperty']` resolves to an inherited function and calling it
- * runs that function with the untrusted record as an argument — a real dispatch
- * bug (CodeQL "unvalidated dynamic method call"), not a theoretical one: with a
- * plain literal, `kind: 'constructor'` returned a bogus request and
- * `kind: 'hasOwnProperty'` threw. The prototype must be `null` so only the keys
- * actually defined are reachable.
+ * A `Map`, not an object literal. An object literal inherits `Object.prototype`,
+ * so `table['constructor']` or `table['hasOwnProperty']` resolves to an
+ * inherited function and calling it runs that function with the untrusted record
+ * as an argument — a real dispatch bug, not a theoretical one: with a plain
+ * literal, `kind: 'constructor'` returned a bogus request and
+ * `kind: 'hasOwnProperty'` threw. `Object.create(null)` closed the runtime hole,
+ * but a static analyzer cannot always see through it and the real fix is to use a
+ * container with *no* prototype: `Map.get` on an arbitrary key can only ever
+ * return a value that was put there.
  */
-type LookupTable<T> = Readonly<Record<string, T | undefined>>;
+type LookupTable<T> = ReadonlyMap<string, T>;
 
 /**
- * Builds a prototype-free lookup table.
+ * Builds a marker-free lookup of the given entries.
  *
- * `Object.create(null)` plus explicit assignment is the one way to get a map
- * whose inherited-name lookups all miss. The casts are inherent to building a
- * `Record`: this is the documented "typed-array/view or named-invariant" case of
- * AGENTS.md §3, and the invariant is the null prototype itself.
+ * @param entries - The keyed entries.
+ * @returns A `Map` holding exactly those entries.
  */
-function lookupTable<T>(entries: Readonly<Record<string, T>>): LookupTable<T> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Object.create(null) has no prototype, which is the whole point; the Record type is a view over it.
-  const table = Object.create(null) as Record<string, T>;
-  for (const [key, value] of Object.entries(entries)) {
-    table[key] = value;
-  }
-  return table;
+function lookupTable<T>(entries: ReadonlyArray<readonly [string, T]>): LookupTable<T> {
+  return new Map(entries);
 }
 
 /**
@@ -129,11 +124,42 @@ export function parseIoRequest(value: unknown): IoRequest | undefined {
   }
   const record: Record<string, unknown> = { ...value };
   const kind = record['kind'];
-  if (typeof kind !== 'string') {
+  // Narrows the untrusted string to the closed set of request kinds, so only a
+  // name this file defines can reach a reader.
+  if (!isRequestKind(kind)) {
     return undefined;
   }
-  const reader = READERS[kind];
-  return reader === undefined ? undefined : reader(record);
+  // `?.` rather than a truthiness check: the lookup returns a function or
+  // undefined, and calling anything but this module's reader is impossible.
+  return READERS.get(kind)?.(record);
+}
+
+/** The closed set of request kinds, as owned keys. */
+const REQUEST_KINDS: LookupTable<true> = lookupTable<true>([
+  ['open', true],
+  ['close', true],
+  ['exists', true],
+  ['delete', true],
+  ['read', true],
+  ['append', true],
+  ['write-at', true],
+  ['truncate', true],
+  ['list', true],
+  ['persist', true],
+  ['estimate', true],
+]);
+
+/**
+ * Narrows an untrusted value to a request kind.
+ *
+ * This is a `Map.has` check, not a property access, so a name like
+ * `constructor` cannot match: the lookup has no prototype to inherit from.
+ *
+ * @param value - The untrusted candidate.
+ * @returns True when it is one of the request kinds this module defines.
+ */
+function isRequestKind(value: unknown): value is IoRequest['kind'] {
+  return typeof value === 'string' && REQUEST_KINDS.has(value);
 }
 
 /** Reads a document ref, or `undefined` when it is malformed. */
@@ -223,19 +249,19 @@ function payloadFree<T extends 'list' | 'persist' | 'estimate'>(kind: T): Reques
  * The request readers, by kind. Prototype-free: see {@link LookupTable} — a
  * plain literal would let `kind: 'constructor'` dispatch to `Object`.
  */
-const READERS: LookupTable<RequestReader> = lookupTable({
-  open: documentOnly('open'),
-  close: documentOnly('close'),
-  exists: documentOnly('exists'),
-  delete: documentOnly('delete'),
-  read: readRange,
-  append: readAppend,
-  'write-at': readWriteAt,
-  truncate: readTruncate,
-  list: payloadFree('list'),
-  persist: payloadFree('persist'),
-  estimate: payloadFree('estimate'),
-});
+const READERS: LookupTable<RequestReader> = lookupTable([
+  ['open', documentOnly('open')],
+  ['close', documentOnly('close')],
+  ['exists', documentOnly('exists')],
+  ['delete', documentOnly('delete')],
+  ['read', readRange],
+  ['append', readAppend],
+  ['write-at', readWriteAt],
+  ['truncate', readTruncate],
+  ['list', payloadFree('list')],
+  ['persist', payloadFree('persist')],
+  ['estimate', payloadFree('estimate')],
+]);
 
 /**
  * Builds a success response.
@@ -328,8 +354,35 @@ function parseSuccess(result: Record<string, unknown> | undefined): IoSuccess | 
     return undefined;
   }
   const kind = result['kind'];
-  const validator = typeof kind === 'string' ? SUCCESS_VALIDATORS[kind] : undefined;
-  return validator === undefined ? undefined : validator(result);
+  if (!isResultKind(kind)) {
+    return undefined;
+  }
+  return SUCCESS_VALIDATORS.get(kind)?.(result);
+}
+
+/** The closed set of success-result kinds, as owned keys. */
+const RESULT_KINDS: LookupTable<true> = lookupTable<true>([
+  ['open', true],
+  ['append', true],
+  ['write-at', true],
+  ['truncate', true],
+  ['read', true],
+  ['close', true],
+  ['exists', true],
+  ['delete', true],
+  ['list', true],
+  ['persist', true],
+  ['estimate', true],
+]);
+
+/**
+ * Narrows an untrusted value to a result kind.
+ *
+ * @param value - The untrusted candidate.
+ * @returns True when it is one of the result kinds this module defines.
+ */
+function isResultKind(value: unknown): value is IoSuccess['kind'] {
+  return typeof value === 'string' && RESULT_KINDS.has(value);
 }
 
 /** Validates the failure branch. */
@@ -381,35 +434,57 @@ type SuccessValidator = (payload: Record<string, unknown>) => IoSuccess | undefi
  * Validators keyed by the payload's kind tag. Prototype-free for the same
  * reason as {@link READERS}: the kind tag is untrusted worker data.
  */
-const SUCCESS_VALIDATORS: LookupTable<SuccessValidator> = lookupTable({
-  open: (payload) => sizeSuccess(payload, 'open'),
-  append: (payload) => sizeSuccess(payload, 'append'),
-  'write-at': (payload) => sizeSuccess(payload, 'write-at'),
-  truncate: (payload) => sizeSuccess(payload, 'truncate'),
-  read: (payload) =>
-    payload['bytes'] instanceof ArrayBuffer ? { kind: 'read', bytes: payload['bytes'] } : undefined,
-  close: () => ({ kind: 'close' }),
-  exists: (payload) =>
-    typeof payload['exists'] === 'boolean'
-      ? { kind: 'exists', exists: payload['exists'] }
-      : undefined,
-  delete: () => ({ kind: 'delete' }),
-  list: (payload) => {
-    const names = payload['names'];
-    if (!Array.isArray(names) || !names.every((name): name is string => typeof name === 'string')) {
-      return undefined;
-    }
-    return { kind: 'list', names };
-  },
-  persist: (payload) =>
-    typeof payload['persisted'] === 'boolean'
-      ? { kind: 'persist', persisted: payload['persisted'] }
-      : undefined,
-  estimate: (payload) =>
-    isNumber(payload['usageBytes']) && isNumber(payload['quotaBytes'])
-      ? { kind: 'estimate', usageBytes: payload['usageBytes'], quotaBytes: payload['quotaBytes'] }
-      : undefined,
-});
+const SUCCESS_VALIDATORS: LookupTable<SuccessValidator> = lookupTable<SuccessValidator>([
+  ['open', (payload) => sizeSuccess(payload, 'open')],
+  ['append', (payload) => sizeSuccess(payload, 'append')],
+  ['write-at', (payload) => sizeSuccess(payload, 'write-at')],
+  ['truncate', (payload) => sizeSuccess(payload, 'truncate')],
+  [
+    'read',
+    (payload) =>
+      payload['bytes'] instanceof ArrayBuffer
+        ? { kind: 'read', bytes: payload['bytes'] }
+        : undefined,
+  ],
+  // A bare `{ kind: 'close' }` widens to `IoSuccess` in an array literal and no
+  // longer matches the validator's return type; naming the shape keeps it exact.
+  ['close', (): IoSuccess => ({ kind: 'close' })],
+  [
+    'exists',
+    (payload) =>
+      typeof payload['exists'] === 'boolean'
+        ? { kind: 'exists', exists: payload['exists'] }
+        : undefined,
+  ],
+  ['delete', (): IoSuccess => ({ kind: 'delete' })],
+  [
+    'list',
+    (payload) => {
+      const names = payload['names'];
+      if (
+        !Array.isArray(names) ||
+        !names.every((name): name is string => typeof name === 'string')
+      ) {
+        return undefined;
+      }
+      return { kind: 'list', names };
+    },
+  ],
+  [
+    'persist',
+    (payload) =>
+      typeof payload['persisted'] === 'boolean'
+        ? { kind: 'persist', persisted: payload['persisted'] }
+        : undefined,
+  ],
+  [
+    'estimate',
+    (payload) =>
+      isNumber(payload['usageBytes']) && isNumber(payload['quotaBytes'])
+        ? { kind: 'estimate', usageBytes: payload['usageBytes'], quotaBytes: payload['quotaBytes'] }
+        : undefined,
+  ],
+]);
 
 /** Builds one of the size-carrying success payloads. */
 function sizeSuccess(
