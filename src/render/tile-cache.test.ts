@@ -158,6 +158,41 @@ describe('TileCache', () => {
     expect(cache.get(tile())).toBeUndefined();
   });
 
+  it('drops finer tiles intersecting a dirty rect and closes them', () => {
+    const cache = new TileCache(8 * tileByteSize(512));
+    // A lod-0 tile at (0,0) covers [0,512)²; its lod-1 child (1,1) covers
+    // [256,384)² and lies inside it.
+    const fine = fakeBitmap();
+    const outside = fakeBitmap();
+    cache.set(tile({ i: 0, j: 0, lod: 0 }), fine);
+    cache.set(tile({ i: 9, j: 9, lod: 0 }), outside);
+    const dropped = cache.dropFinerThan({ minXWorld: 260, minYWorld: 260, maxXWorld: 300, maxYWorld: 300 }, -1);
+    expect(dropped).toEqual([{ i: 0, j: 0, lod: 0 }]);
+    expect(fine.closed).toBe(true);
+    expect(outside.closed).toBe(false);
+    expect(cache.has(tile({ i: 0, j: 0, lod: 0 }))).toBe(false);
+  });
+
+  it('keeps tiles at or coarser than the edit LOD, which the edit itself refreshes', () => {
+    const cache = new TileCache(8 * tileByteSize(512));
+    const same = fakeBitmap();
+    const coarser = fakeBitmap();
+    cache.set(tile({ i: 0, j: 0, lod: -2 }), same);
+    cache.set(tile({ i: 0, j: 0, lod: -3 }), coarser);
+    const dropped = cache.dropFinerThan({ minXWorld: 0, minYWorld: 0, maxXWorld: 10, maxYWorld: 10 }, -2);
+    expect(dropped).toEqual([]);
+    expect(same.closed).toBe(false);
+    expect(coarser.closed).toBe(false);
+  });
+
+  it('accounts for dropped bytes so the budget stays honest', () => {
+    const cache = new TileCache(8 * tileByteSize(512));
+    cache.set(tile({ i: 0, j: 0, lod: 0 }), fakeBitmap());
+    cache.dropFinerThan({ minXWorld: 0, minYWorld: 0, maxXWorld: 512, maxYWorld: 512 }, -1);
+    expect(cache.byteSize()).toBe(0);
+    expect(cache.size()).toBe(0);
+  });
+
   it('tracks hits and misses for the plan §5.3 hit-rate readout', () => {
     const cache = new TileCache(4 * tileByteSize(512));
     cache.set(tile(), fakeBitmap());

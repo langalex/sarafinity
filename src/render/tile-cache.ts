@@ -11,8 +11,10 @@
  *    evicts the tile it is compositing draws garbage or nothing.
  */
 
+import type { WorldRect } from '../shared/geometry.ts';
+import { worldRectIntersects } from '../shared/geometry.ts';
 import type { TileKey } from './tile-key.ts';
-import { encodeTileKey } from './tile-key.ts';
+import { decodeTileKey, encodeTileKey, tileWorldRect } from './tile-key.ts';
 
 interface CacheEntry {
   readonly key: number;
@@ -130,6 +132,38 @@ export class TileCache {
     this.cache.delete(packed);
     this.bytes -= entry.bytes;
     entry.bitmap.close();
+  }
+
+  /**
+   * Drops every tile finer than `lod` whose world rect meets `dirtyWorld`.
+   *
+   * An edit made while zoomed out is rasterized into coarse tiles; a resident
+   * finer tile of the same region then holds pre-edit content and is composited
+   * after zooming back in. Dropping it here makes the next reveal rebuild it
+   * from the current scene, which is ADR 0004's lazy rule applied downward. No
+   * work is queued: the drop is cheap and the rebuild happens only if the
+   * camera actually returns to that level.
+   *
+   * @param dirtyWorld - The edit's world-space dirty rect.
+   * @param lod - The ideal LOD the edit was rasterized at; finer levels are stale.
+   * @returns The addresses dropped, so the caller can account for memory.
+   */
+  dropFinerThan(dirtyWorld: WorldRect, lod: number): TileKey[] {
+    const dropped: TileKey[] = [];
+    for (const [packed, entry] of this.cache) {
+      const tile = decodeTileKey(packed);
+      if (tile.lod <= lod) {
+        continue;
+      }
+      if (!worldRectIntersects(tileWorldRect(tile), dirtyWorld)) {
+        continue;
+      }
+      this.cache.delete(packed);
+      this.bytes -= entry.bytes;
+      entry.bitmap.close();
+      dropped.push(tile);
+    }
+    return dropped;
   }
 
   /** Removes and closes every tile. Used on teardown and device-loss recovery. */

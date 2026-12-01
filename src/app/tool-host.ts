@@ -34,17 +34,20 @@ export interface ToolHostDeps {
  * Split out of {@link createToolHost} for the AGENTS.md §6 function limit, and
  * because the two queue calls are one rule worth naming: a cached ancestor is
  * visible content while the ideal tile renders, so it must be invalidated in the
- * same step.
+ * same step. `pushRect` (rather than `pushAll` of the precomputed tiles) is what
+ * lets the queue tell its owner to drop resident finer tiles of the same region
+ * (ADR 0011).
  *
  * @param queue - The dirty-tile queue.
  * @param camera - Reads the zoom that selects the commit-time ideal LOD.
  * @param result - What the tool session committed.
  */
 function queueCommit(queue: DirtyTileQueue, camera: () => CameraState, result: CommitResult): void {
+  const lod = idealLod(camera());
   // Only the ideal LOD is queued eagerly; coarser LODs are regenerated lazily
   // when the camera reaches them (plan M2-8 note).
-  queue.pushAll(result.dirtyTiles);
-  queue.pushAncestors(result.dirtyWorld, idealLod(camera()));
+  queue.pushRect(result.dirtyWorld, lod);
+  queue.pushAncestors(result.dirtyWorld, lod);
 }
 
 /**

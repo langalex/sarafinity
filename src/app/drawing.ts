@@ -34,6 +34,7 @@ import {
   createRasterSurface,
   createSceneRasterizer,
   idealLod,
+  tileWorldRect,
   type SceneRasterizer,
   type TileKey,
 } from '../render/index.ts';
@@ -161,6 +162,16 @@ export interface DrawingSessionOptions {
    */
   readonly onTile: (tile: TileKey, bitmap: unknown) => void;
   /**
+   * Called for an edit's rect at its ideal LOD so the sink can drop finer tiles.
+   *
+   * An edit made while zoomed out is rasterized into coarse tiles; any resident
+   * finer tile of the same region still holds pre-edit content and would be
+   * composited after zooming back in. The sink (the cache) drops them and the
+   * next reveal rebuilds them from the current scene. Optional so a test with a
+   * recording sink does not need a cache; the app always supplies it.
+   */
+  readonly onInvalidate?: (rect: WorldRect, lod: number) => void;
+  /**
    * Overrides the tile producer.
    *
    * Defaults to the real offscreen rasterizer, which needs a canvas — unavailable
@@ -197,7 +208,10 @@ export function createDrawingSession(options: DrawingSessionOptions): DrawingSes
   // test injects a producer instead so the queueing rules stay testable.
   const rasterizer = options.rasterizer || createDefaultRasterizer(camera, styles, store);
 
-  const queue = new DirtyTileQueue(onTile);
+  // The queue notifies the sink of every rect invalidation so resident finer
+  // tiles of the same region are dropped rather than composited as stale ink
+  // after the camera zooms back in (ADR 0011).
+  const queue = new DirtyTileQueue(onTile, options.onInvalidate);
   const tools = buildGesturePath({
     store,
     styles,
@@ -411,6 +425,8 @@ function createEraser(pieces: EraserPieces): EraserTool {
     onErase: () => {
       const dirty = store.takeDirty();
       const lod = idealLod(camera());
+      // `pushRect` also notifies the sink, which drops the now-stale finer tiles
+      // covering the same region (ADR 0011).
       queue.pushRect(dirty, lod);
       queue.pushAncestors(dirty, lod);
       requestFrame();
@@ -560,15 +576,16 @@ function createIdFactory(): () => ObjectId {
   };
 }
 
-/** The world rect a tile covers, re-derived here to avoid a render import cycle. */
+/**
+ * The world rect a tile covers.
+ *
+ * Delegated to `tileWorldRect` rather than re-derived with a literal 512: the
+ * span is `TILE_SIZE_PX / 2^lod` and negative LODs are valid, so a hand-copied
+ * formula silently drifts the moment either changes (it did, in this file and in
+ * `drawing-app.ts`, when coarse LODs were added).
+ */
 function tileRect(tile: TileKey): WorldRect {
-  const span = 512 / 2 ** tile.lod;
-  return {
-    minXWorld: tile.i * span,
-    minYWorld: tile.j * span,
-    maxXWorld: (tile.i + 1) * span,
-    maxYWorld: (tile.j + 1) * span,
-  };
+  return tileWorldRect(tile);
 }
 
 /** Re-exported for the frame body, which needs the style lookup type. */
