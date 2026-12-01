@@ -117,6 +117,19 @@ Adding anything beyond this list requires an ADR (AGENTS.md §12).
 `devcontainer up --workspace-folder .`, then run `claude` — the first run prompts
 for login, and credentials stay in the container's `~/.claude`.
 
+Two container ports are published to host loopback by `runArgs` in
+`devcontainer.json`: the Paseo daemon at `127.0.0.1:6768` (container `6767`) and
+the app's dev server at `127.0.0.1:5175` (container `5175`). Run the dev server
+on the published port from inside the container:
+
+```bash
+vp dev --port 5175 --strictPort    # → http://localhost:5175 on the host
+```
+
+`--strictPort` is deliberate: without it Vite moves to the next free port when
+5175 is taken, and the publish then points at nothing. Host registration for the
+daemon and the full port story: `.devcontainer/README.md`.
+
 ## Claude Code settings in this repo
 
 The committed `.claude/settings.json` is team configuration for Claude Code in

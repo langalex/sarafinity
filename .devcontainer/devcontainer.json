@@ -7,7 +7,12 @@
   },
   "onCreateCommand": "bash .devcontainer/setup-paseo.sh && bash .devcontainer/setup-claude.sh",
   "postStartCommand": "bash .devcontainer/start-paseo.sh",
-  "runArgs": ["--publish", "127.0.0.1:6768:6767"],
+  "runArgs": [
+    "--publish",
+    "127.0.0.1:6768:6767",
+    "--publish",
+    "127.0.0.1:5175:5175"
+  ],
   "remoteUser": "node",
   "waitFor": "onCreateCommand",
   "hostRequirements": {
