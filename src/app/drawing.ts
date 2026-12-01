@@ -42,9 +42,7 @@ import {
   StyleTable,
   UndoStack,
   layerId,
-  objectId,
   penPreset,
-  type ObjectId,
   type StyleSpec,
 } from '../scene/index.ts';
 import {
@@ -65,6 +63,7 @@ import { createHistoryCommands } from './undo-invalidation.ts';
 import { createToolHost } from './tool-host.ts';
 import { createEraserRadiusWorld } from './eraser-radius.ts';
 import type { WorldRect } from '../shared/index.ts';
+import { createObjectIdFactory } from './object-id-factory.ts';
 
 /** One base layer until layers are user-visible (ADR 0006). */
 const BASE_LAYER = layerId('base');
@@ -311,7 +310,9 @@ function createToolSession(pieces: ToolSessionPieces): ToolSession {
     undo,
     styles,
     styleId,
-    nextId: createIdFactory(),
+    // The clock is read once per commit, for identity only; ids sort by the
+    // gesture's millisecond, which is the renderer's tie-break for paint order.
+    nextId: createObjectIdFactory({ clock: () => Date.now() }),
     layerId: BASE_LAYER,
     z: 0,
     camera,
@@ -549,15 +550,6 @@ function selectTool(deps: ToolSelectionDeps, tool: ToolKind): void {
     toolState.cursor = null;
   }
   requestFrame();
-}
-
-/** A deterministic id factory: sortable and stable, no clock (AGENTS.md §6). */
-function createIdFactory(): () => ObjectId {
-  let next = 0;
-  return () => {
-    next += 1;
-    return objectId(`stroke-${String(next).padStart(8, '0')}`);
-  };
 }
 
 /** The world rect a tile covers, re-derived here to avoid a render import cycle. */

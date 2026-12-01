@@ -143,6 +143,46 @@ export class StyleTable {
   }
 
   /**
+   * Replaces the table with a document's rows, in file order.
+   *
+   * A loaded document's row order **is** its style id space: the manifest stores
+   * style row `i` as id `i`, and every stroke in the file — checkpointed or
+   * journaled — names an id in that space. The live table therefore has to
+   * become the document's table, not grow alongside it; interning the loaded
+   * rows into a table that already holds boot-time rows would shift every id.
+   *
+   * The caller is responsible for objects already in the scene: their ids refer
+   * to the table being replaced, so they must be re-expressed against the new
+   * one (the app does this for strokes drawn during the async open).
+   *
+   * @param specs - The document's style rows, in file order.
+   * @throws RangeError when a row is invalid; the table is then unchanged.
+   */
+  adopt(specs: readonly StyleSpec[]): void {
+    // Validate the whole batch before mutating, so a bad row cannot leave the
+    // table half-adopted and the scene referencing rows that do not exist.
+    for (const spec of specs) {
+      assertValidSpec(spec);
+    }
+    this.specs.length = 0;
+    this.byKey.clear();
+    for (const spec of specs) {
+      const id = this.specs.length + 1;
+      this.specs.push(spec);
+      this.byKey.set(styleKey(spec), id);
+    }
+  }
+
+  /**
+   * The table's rows in id order, which is the order the manifest stores.
+   *
+   * @returns A snapshot of the rows; mutating it cannot change the table.
+   */
+  toSpecs(): readonly StyleSpec[] {
+    return [...this.specs];
+  }
+
+  /**
    * Looks up a style by id.
    *
    * @param id - The style id.

@@ -40,6 +40,7 @@ export {
   type JournalRecord,
 } from './format/journal.ts';
 export { JournalBuffer, type JournalSnapshot } from './journal/journal-buffer.ts';
+export { manifestStyleCountOf, needsStyleCheckpoint } from './style-guard.ts';
 export {
   PersistenceService,
   type PersistenceServiceOptions,
@@ -49,6 +50,7 @@ export {
 export {
   containerInputFromScene,
   loadSceneFromContainer,
+  rebaseStyles,
   type LoadedScene,
   type SceneSnapshotSource,
 } from './snapshot.ts';
