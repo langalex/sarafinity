@@ -24,12 +24,12 @@
 
 import {
   PALETTE,
-  PALETTE_SWATCH_RING_HEX,
   TRAY_BACKGROUND_HEX,
   paletteEntryForShortcut,
   type PaletteEntry,
   type ToolSettingsStore,
 } from '../tool-settings/index.ts';
+import { SWATCH_CSS, createSwatch, type SwatchHandle } from './swatch.ts';
 
 export interface PaletteTrayOptions {
   /** Where to mount; the tray positions itself over the canvas. */
@@ -43,7 +43,7 @@ export interface PaletteTrayHandle {
   dispose(): void;
 }
 
-/** Injected once; scoped by class name so it cannot restyle the app. */
+/** Injected once; scoped by class names so it cannot restyle the app. */
 const TRAY_CSS = `
 .palette-tray {
   position: fixed;
@@ -63,41 +63,23 @@ const TRAY_CSS = `
   overflow-x: auto;
   z-index: 20;
 }
-.palette-swatch {
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.palette-swatch:focus-visible {
-  outline: 3px solid ${PALETTE_SWATCH_RING_HEX};
-  outline-offset: 2px;
-}
-.palette-swatch-disc {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 0 0 2px ${PALETTE_SWATCH_RING_HEX};
-}
-.palette-swatch[aria-pressed='true'] .palette-swatch-disc {
-  box-shadow:
-    0 0 0 3px ${PALETTE_SWATCH_RING_HEX},
-    0 0 0 6px rgba(255, 255, 255, 0.55);
-}
-.palette-swatch-check {
-  display: none;
-  font: 700 22px/1 system-ui, -apple-system, sans-serif;
-}
-.palette-swatch[aria-pressed='true'] .palette-swatch-check {
-  display: block;
+/* Plan §7.6: "Bottom dock in portrait, left rail in landscape on iPad — both
+   within thumb reach." A wide viewport is the landscape case; 18 swatches then
+   stack as 2 columns of 9 up the left edge instead of two rows across the foot,
+   which is where a thumb reaches on a landscape-held tablet. */
+@media (orientation: landscape) and (min-width: 700px) {
+  .palette-tray {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    bottom: auto;
+    top: 50%;
+    transform: translateY(-50%);
+    grid-template-columns: repeat(2, 48px);
+    grid-auto-rows: 48px;
+    max-width: none;
+    max-height: calc(100vh - 24px);
+    overflow-x: visible;
+    overflow-y: auto;
+  }
 }
 `;
 
@@ -110,21 +92,25 @@ const TRAY_CSS = `
 export function mountPaletteTray(options: PaletteTrayOptions): PaletteTrayHandle {
   const { parent, settings } = options;
   const style = document.createElement('style');
-  style.textContent = TRAY_CSS;
+  style.textContent = `${SWATCH_CSS}\n${TRAY_CSS}`;
 
   const tray = document.createElement('div');
   tray.className = 'palette-tray';
   tray.setAttribute('role', 'toolbar');
   tray.setAttribute('aria-label', 'Colour palette');
-  tray.setAttribute('aria-orientation', 'horizontal');
 
-  const buttons = new Map<string, HTMLButtonElement>();
+  const orientation = trackOrientation(tray);
+
+  const buttons = new Map<string, SwatchHandle>();
   for (const entry of PALETTE) {
-    const button = createSwatch(entry, () => {
-      choose(settings, entry);
-    });
-    buttons.set(entry.id, button);
-    tray.append(button);
+    const swatch = createSwatch(
+      { name: entry.name, hex: entry.hex, dataName: 'color-id', dataValue: entry.id },
+      () => {
+        choose(settings, entry);
+      },
+    );
+    buttons.set(entry.id, swatch);
+    tray.append(swatch.button);
   }
 
   parent.append(style, tray);
@@ -151,8 +137,34 @@ export function mountPaletteTray(options: PaletteTrayOptions): PaletteTrayHandle
     dispose(): void {
       unsubscribe();
       document.removeEventListener('keydown', onKeyDown);
+      orientation.dispose();
       tray.remove();
       style.remove();
+    },
+  };
+}
+
+/**
+ * Keeps the toolbar's announced orientation in step with its CSS layout.
+ *
+ * The tray is a two-row dock in portrait and a two-column rail in landscape
+ * (plan §7.6). A toolbar declared horizontal while laid out as a column tells a
+ * screen reader the wrong arrow-key model, so the attribute follows the same
+ * media query the stylesheet uses.
+ *
+ * @param tray - The toolbar element.
+ * @returns A handle whose `dispose` removes the media-query listener.
+ */
+function trackOrientation(tray: HTMLElement): { dispose(): void } {
+  const landscape = window.matchMedia('(orientation: landscape) and (min-width: 700px)');
+  const paint = (): void => {
+    tray.setAttribute('aria-orientation', landscape.matches ? 'vertical' : 'horizontal');
+  };
+  paint();
+  landscape.addEventListener('change', paint);
+  return {
+    dispose(): void {
+      landscape.removeEventListener('change', paint);
     },
   };
 }
@@ -164,53 +176,11 @@ function choose(settings: ToolSettingsStore, entry: PaletteEntry): void {
 
 /** Marks exactly the swatch matching the active tool's colour as selected. */
 function paintSelection(
-  buttons: ReadonlyMap<string, HTMLButtonElement>,
+  buttons: ReadonlyMap<string, SwatchHandle>,
   settings: ToolSettingsStore,
 ): void {
   const activeHex = settings.forTool(settings.activeTool()).colorHex;
   for (const entry of PALETTE) {
-    const button = buttons.get(entry.id);
-    if (button === undefined) {
-      continue;
-    }
-    button.setAttribute('aria-pressed', entry.hex === activeHex ? 'true' : 'false');
+    buttons.get(entry.id)?.setSelected(entry.hex === activeHex);
   }
-}
-
-/** Builds one 48 pt swatch button with its disc and selection check. */
-function createSwatch(entry: PaletteEntry, onChoose: () => void): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'palette-swatch';
-  button.dataset['colorId'] = entry.id;
-  button.setAttribute('aria-label', entry.name);
-  button.setAttribute('aria-pressed', 'false');
-  button.title = entry.name;
-
-  const disc = document.createElement('span');
-  disc.className = 'palette-swatch-disc';
-  disc.style.background = entry.hex;
-
-  const check = document.createElement('span');
-  check.className = 'palette-swatch-check';
-  check.textContent = '\u2713';
-  check.style.color = checkColorFor(entry.hex);
-  disc.append(check);
-
-  button.append(disc);
-  button.addEventListener('click', onChoose);
-  return button;
-}
-
-/** Picks a check colour that reads on the swatch fill. */
-function checkColorFor(hex: string): string {
-  return relativeLuminance(hex) > 0.55 ? '#14141a' : '#ffffff';
-}
-
-/** Perceived brightness of an `#rrggbb` colour, enough to choose ink or paper. */
-function relativeLuminance(hex: string): number {
-  const red = Number.parseInt(hex.slice(1, 3), 16) / 255;
-  const green = Number.parseInt(hex.slice(3, 5), 16) / 255;
-  const blue = Number.parseInt(hex.slice(5, 7), 16) / 255;
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }

@@ -49,19 +49,27 @@ tile cache; pan and zoom, ctrl+wheel, keyboard pan/zoom, and ctrl+z/y undo/redo
 work. `p` and `e` switch between the pen and the whole-stroke eraser, which
 removes any stroke its probe touches and is undoable like a commit. The colour
 tray (M2-11) is docked at the bottom: one tap selects a palette swatch for the
-active tool, and `1`–`9`/`0` do the same from the keyboard. `?mode=bench` keeps
-the M1 synthetic-document bench for measuring composite cost.
+active tool, and `1`–`9`/`0` do the same from the keyboard. The chip above the
+tray shows the active colour and opens a shade sheet of five tints, five shades,
+and a grayscale row, with a recents row that appears once a shade has been used
+(M2-12). A settings bar at bottom-left carries the size and opacity sliders and
+the pen presets for whichever tool is active, and persists per tool (M2-14).
+`?mode=bench` keeps the M1 synthetic-document bench for measuring composite
+cost.
 
 **Persistence:** on boot the app opens (or creates) a `.srfn` document in OPFS
 and attaches autosave. Every committed edit — a stroke, an erase, an undo, a
 redo — is journaled through the store's edit observer, appended within the
 debounce, and replayed on the next open, so a reload brings the ink back. What is
-**not** built: pen presets' golden images (M2-10), the shade sheet and
-size/opacity UI (M2-12…M2-14), lazy per-bucket hydration into the live renderer
+**not** built: pen presets' golden images (M2-10; the palette-to-pixels golden
+that M2-13 asks for exists and pins paint state, but no committed PNG raster and
+no Chromium harness for one), lazy per-bucket hydration into the live renderer
 (the parser exposes the summary index, but the app opens the whole document), the
 container tile-cache section, File System Access pickers, multi-tab locking, and
 import/export UI. A tap commits nothing — the dot's appearance is an open product
-question, not an oversight.
+question, not an oversight. The print-gamut check (M2-13) is a CIELAB chroma
+proxy for CMYK safety, not a profile-based proof; the kid test in the device pass
+is also still open, and R1/R2 numbers are unmeasured throughout (M0-9).
 
 M0-9 (the go/no-go spike review) is **open**: the recorded spike numbers were
 measurement artifacts and could not be trusted. M1 and M2 proceed on the
@@ -197,6 +205,12 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
 - **The overlay is CSS pixels with `dpr` applied once** by `setTransform`, the same
   rule as the compositor. The preview is a simple vector polyline, not the
   committed outline: it is redrawn every frame and must stay cheap.
+- **The eraser's reach is its own size setting.** The probe radius is the eraser
+  tool's `widthPx` read as an on-screen diameter and divided by the live zoom
+  (`app/eraser-radius.ts`), so the ring under the finger is the same physical
+  size at any zoom and the settings bar's size slider genuinely changes what the
+  eraser can reach. Before this wiring the slider moved and nothing happened; the
+  e2e test asserting a small eraser misses and a large one erases is the guard.
 - **The eraser cursor is a ring at the probe's real world radius**, so it shrinks
   and grows with zoom and tells the truth about how much ink one touch removes.
   Its over-ink state thickens the ring as well as recolouring it, because
@@ -314,20 +328,47 @@ pathological tile rather than a document; the bench must not repeat that.
 
 ### `src/ui/` — chrome over the canvas
 
-`palette-tray.ts` mounts the fixed palette (plan §7.6, M2-11) as a real
-`role="toolbar"` of `<button>`s: 48 pt targets, 44 pt discs, two rows of nine,
-and an `aria-pressed` plus checkmark selected state. It reads and writes only
-`ToolSettingsStore`, so it never touches scene or camera state and a colour
-change invalidates no tile.
+Every color control is the same 48 pt circle built by `swatch.ts`: the tray's
+palette row, the shade sheet's tints/shades, the recents row, and the chip. It is
+one builder because ADR 0005's contrast rule (ring *plus* checkmark, never colour
+alone) is one rule — four copies of it would be four chances to drift.
 
-It is plain DOM rather than Svelte, for the same reason the perf HUD is: it is
-static chrome, not reactive scene state, and keeping it out of any framework is
-what makes "frameworks may not live in the frame loop" true by construction. The
-tray is a sibling of the canvas container, not a child, so a tap on a swatch
-cannot also start a stroke on the canvas underneath.
+The pieces and their responsibilities:
 
-`drawing.ts` keeps `ToolSettingsStore.activeTool` in step on every tool switch, so
-the tray always edits the colour of the tool that will draw next.
+| File | Responsibility |
+|---|---|
+| `palette-tray.ts` | the fixed palette (M2-11) as a `role="toolbar"` of named buttons, with `1`–`9`/`0` shortcuts; a bottom dock in portrait, a left rail in landscape, with `aria-orientation` following the layout |
+| `current-colour-chip.ts` | the always-visible active-colour button; shows the ink, opens the sheet (M2-11, M2-12) |
+| `shade-sheet.ts` | the sheet's open/close lifecycle: `role="dialog"`, Escape, outside-tap, focus return |
+| `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
+| `tool-settings-bar.ts` | size and opacity sliders plus preset buttons for the **active** tool (M2-14) |
+| `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
+| `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
+
+All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
+it is static chrome, not reactive scene state, and keeping it out of any framework
+is what makes "frameworks may not live in the frame loop" true by construction.
+The chrome is a sibling of the canvas container, not a child, so a tap on a
+swatch cannot also start a stroke on the canvas underneath.
+
+Two rules decide the shape of the colour flow:
+
+- **Colour is per tool.** `drawing.ts` keeps `ToolSettingsStore.activeTool` in
+  step on every tool switch (including the `p`/`e` keyboard path), so the tray,
+  chip, and settings bar all edit the colour and size of the tool that will draw
+  next, and there is no global "current colour" that could silently change
+  another tool.
+- **A shade choice is one tap and closes the sheet.** The recents row is recorded
+  at the same moment and appears on the next open; it holds only non-palette
+  colours, because a recent that duplicates a tray swatch would change nothing
+  (plan §7.6 step 3).
+
+The content builders are separate from the lifecycle because they are separate
+ideas: "what the sheet shows" is derived data with rules (derived per open, names
+carry the base hue, recents only when populated), while "when it is on screen" is
+listener and focus management. `shade-sheet.ts` at one point held both and
+exceeded AGENTS.md §6's 350-line limit; the split is also what made each half
+readable on its own.
 
 ### `src/app/` — composition
 
@@ -539,14 +580,15 @@ Two directions are worth naming because they are one step away from a cycle:
 
 ## Testing today
 
-- **Unit** (`vite-plus/test`, `node` env, no DOM): 478 tests across camera,
+- **Unit** (`vite-plus/test`, `node` env, no DOM): 844 tests across camera,
   shared geometry and PRNG, tile keys, LOD, and dirty-tile invalidation, the tile
   cache (including bitmap-close-on-evict and LRU order), the scheduler (driven by
   a fake frame host — no timers), the compositor, the scene rasterizer's call
-  pattern, the overlay projection and eraser cursor, gestures, wheel handling,
-  tool routing, tool selection, the pen tool, the exact hit test, the eraser, the
-  commit session, undo/redo invalidation, the synthetic generator, and the whole
-  `scene` module.
+  pattern and paint state, the overlay projection and eraser cursor, gestures,
+  wheel handling, tool routing, tool selection, the pen tool, the exact hit test,
+  the eraser, the commit session, undo/redo invalidation, the synthetic
+  generator, the whole `scene` module, the palette/shade/recents/settings data,
+  and the print-gamut check.
 - **Property** (`fast-check`): store/index consistency under arbitrary
   add/remove sequences and arbitrary query rects; outline containment; the
   rasterizer never producing a non-finite coordinate. These guard invariants
@@ -565,6 +607,13 @@ Two directions are worth naming because they are one step away from a cycle:
   to end: eighteen named swatches, one-tap selection, and a Sun stroke that
   rasterizes to Sun's hex. The ink assertion compares against the paper colour
   rather than a brightness threshold, so it stays correct on the white document.
+  The settings path is asserted end to end too (`settings.spec.ts`): the chip
+  opens a sheet derived from the active hue, a shade tap paints the exact
+  composited colour (20% Ocean over white is checked against the computed
+  `(213, 226, 239)`), the recents row appears only after a shade and restores it,
+  Escape and an outside tap dismiss, size changes the painted stroke, a preset
+  moves the opacity slider, and per-tool settings survive a reload with the
+  active tool restored.
 - **Fuzz** (fast-check + exhaustive): the container parser is fed every
   truncation offset, single-bit flips, and absurd length fields, and must never
   escape as anything but a `FileParseError`. The codec also has a round-trip
@@ -575,10 +624,22 @@ Two directions are worth naming because they are one step away from a cycle:
   clean with no console errors. This is the layer that caught the two wiring
   defects (the missing reply id and the per-request handle) the unit tests could
   not see.
-- **No golden-image or canvas raster harness exists yet.** The rasterizer is
-  asserted through its call pattern (state per run, one fill per stroke) and its
-  draw plan; pixel goldens start with M2-10's pen presets. Fuzz for the parser
-  (M4) exists.
+- **Golden raster (M2-13):** `render/palette-golden.test.ts` drives the
+  production paint path (`buildTileDrawPlan` → `paintPlan`) through a recording
+  surface and pins the exact `fillStyle`, `globalAlpha`, and composite operation
+  a palette stroke reaches canvas state with — the Ocean stroke M2-13 names, plus
+  opacity and the marker/pencil presets. It is a *state* golden, not a PNG: no
+  canvas exists in the `node` suite. A committed pixel raster needs Chromium and
+  the golden-image harness, which still does not exist; the pixel promise is
+  currently covered by the Playwright colour assertions instead.
+- **Print gamut (M2-13):** `tool-settings/print-gamut.test.ts` asserts every
+  palette colour, every derived shade, and the grayscale row inside a CIELAB
+  chroma bound (ADR 0010), and that neon sRGB colours fail it. This is the
+  "print-safe subset" check the plan asks for without a colour-management
+  dependency.
+- **No canvas raster harness exists yet.** The rasterizer is asserted through its
+  call pattern (state per run, one fill per stroke), its draw plan, and the
+  state golden above; committed pixel goldens start with M2-10's pen presets.
 
 ## Glossary
 

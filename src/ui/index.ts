@@ -1,10 +1,11 @@
 /**
  * Public surface of the `ui` module (plan §4.1, §7.6).
  *
- * Chrome that renders app state as a projection. The tray reads and writes
- * `tool-settings`; the history bar reads the undo stack's availability through
- * callbacks the app supplies. Neither imports scene or render state directly,
- * so a UI change cannot invalidate a tile (AGENTS.md §7).
+ * Chrome that renders app state as a projection. The colour controls (chip,
+ * tray, shade sheet) and the settings bar read and write `tool-settings`; the
+ * history bar reads the undo stack's availability through callbacks the app
+ * supplies. None imports scene or render state directly, so a UI change cannot
+ * invalidate a tile (AGENTS.md §7).
  */
 
 export {
@@ -12,6 +13,25 @@ export {
   type PaletteTrayHandle,
   type PaletteTrayOptions,
 } from './palette-tray.ts';
+export {
+  mountColourControls,
+  type ColourControlsHandle,
+  type ColourControlsOptions,
+} from './colour-controls.ts';
+export {
+  mountCurrentColourChip,
+  CURRENT_COLOUR_CHIP_LABEL,
+  type CurrentColourChipHandle,
+  type CurrentColourChipOptions,
+} from './current-colour-chip.ts';
+export { mountShadeSheet, type ShadeSheetHandle, type ShadeSheetOptions } from './shade-sheet.ts';
+export { buildSheetContent, type ChooseWith } from './shade-sheet-content.ts';
+export {
+  mountToolSettingsBar,
+  type ToolSettingsBarHandle,
+  type ToolSettingsBarOptions,
+} from './tool-settings-bar.ts';
+export { SWATCH_CSS, checkColorFor, createSwatch, type SwatchSpec } from './swatch.ts';
 export {
   mountHistoryBar,
   type HistoryBarHandle,
