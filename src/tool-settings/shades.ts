@@ -131,19 +131,27 @@ export function mixWithBlack(hex: string, t: number): string {
  * repeated: it is already selected, and re-offering it is a swatch that does
  * nothing.
  *
+ * The names carry the base colour's name ("Ocean, tint 3") rather than the role
+ * alone ("tint 3") because a screen reader announces the swatch list without
+ * the sheet's heading context in a dialog, and "tint 3" tells a user nothing
+ * about which hue they are choosing. The base name is optional so a caller with
+ * no name (a test, a future non-palette base) still gets a usable sheet.
+ *
  * @param baseHex - The active tool's current colour, `#rrggbb`.
+ * @param baseName - Optional human name for the base hue, e.g. `"Ocean"`.
  * @returns The tints, then the shades, then the grayscale row.
  * @throws RangeError when `baseHex` is not a six-digit hex colour.
  */
-export function buildShadeSheet(baseHex: string): readonly ShadeSheetEntry[] {
+export function buildShadeSheet(baseHex: string, baseName?: string): readonly ShadeSheetEntry[] {
   readChannels(baseHex);
+  const prefix = baseName === undefined || baseName.length === 0 ? '' : `${baseName}, `;
   const entries: ShadeSheetEntry[] = [];
   // Step k of n+1, so the extremes approach white/black without reaching them:
   // pure white and pure black are already in the tray.
   for (let step = SHADE_COUNT_PER_SIDE; step >= 1; step -= 1) {
     entries.push({
       id: `tint-${String(step)}`,
-      name: `tint ${String(step)}`,
+      name: `${prefix}tint ${String(step)}`,
       hex: mixWithWhite(baseHex, step / (SHADE_COUNT_PER_SIDE + 1)),
       role: 'tint',
     });
@@ -151,7 +159,7 @@ export function buildShadeSheet(baseHex: string): readonly ShadeSheetEntry[] {
   for (let step = 1; step <= SHADE_COUNT_PER_SIDE; step += 1) {
     entries.push({
       id: `shade-${String(step)}`,
-      name: `shade ${String(step)}`,
+      name: `${prefix}shade ${String(step)}`,
       hex: mixWithBlack(baseHex, step / (SHADE_COUNT_PER_SIDE + 1)),
       role: 'shade',
     });

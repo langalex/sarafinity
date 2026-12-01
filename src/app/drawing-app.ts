@@ -28,7 +28,12 @@ import {
   createLocalStorage,
   findLocalStorage,
 } from '../tool-settings/index.ts';
-import { mountHistoryBar, mountPaletteTray, type HistoryControls } from '../ui/index.ts';
+import {
+  mountColourControls,
+  mountHistoryBar,
+  mountToolSettingsBar,
+  type HistoryControls,
+} from '../ui/index.ts';
 import {
   createRasterSurface,
   createSceneRasterizer,
@@ -73,7 +78,8 @@ export function createDrawingApp(pieces: AppPieces): App {
     createToolSink(drawing, state),
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
-  const tray = mountPaletteTray({ parent: shell.root, settings });
+  const colourControls = mountColourControls({ parent: shell.root, settings });
+  const settingsBar = mountToolSettingsBar({ parent: shell.root, settings });
   const history = mountHistoryBar({
     parent: shell.root,
     history: createHistoryControls(drawing, state),
@@ -106,7 +112,8 @@ export function createDrawingApp(pieces: AppPieces): App {
     detachUi: () => {
       persistence?.dispose();
       history.dispose();
-      tray.dispose();
+      settingsBar.dispose();
+      colourControls.dispose();
     },
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);

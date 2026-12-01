@@ -30,6 +30,7 @@ export {
   type ShadeRole,
   type ShadeSheetEntry,
 } from './shades.ts';
+export { PRINT_SAFE_MAX_CHROMA, isPrintSafeHex, printGamutDeltaE } from './print-gamut.ts';
 export { RECENTS_LIMIT, RecentsList } from './recents.ts';
 export {
   DEFAULT_TOOL_SETTINGS,
