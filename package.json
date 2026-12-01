@@ -5,7 +5,7 @@
   "description": "Local-first infinite-canvas drawing app for iPad.",
   "type": "module",
   "scripts": {
-    "dev": "vp dev",
+    "dev": "vp dev --port 5175 --strictPort",
     "spikes": "vp dev --port 5174",
     "spikes:https": "./scripts/gen-dev-cert.sh && SPIKES_HTTPS=1 vp dev --port 5174 --host",
     "build": "vp build",
