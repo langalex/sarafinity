@@ -1,8 +1,9 @@
 # Devcontainer
 
 A Node 26 environment matching `package.json` (`engines.node: >=26.0.0`), with
-the Paseo CLI installed, its daemon published to the host, and the Claude Code
-CLI available inside the container.
+the Paseo CLI installed, its daemon and the app's dev port published to the
+host, the Claude Code CLI available inside the container, and Playwright's
+Chromium browser ready to run the e2e suite.
 
 ## Use it
 
@@ -13,7 +14,8 @@ devcontainer up --workspace-folder .
 ```
 
 That single command builds the image, installs `@getpaseo/cli` and
-`@anthropic-ai/claude-code`, configures the daemon, and starts it.
+`@anthropic-ai/claude-code`, installs the Playwright Chromium browser and the
+system libraries it needs, configures the daemon, and starts it.
 
 ## Run Claude Code inside the container
 
@@ -53,15 +55,68 @@ paseo --host localhost:6768 status
 The `serverId` is stable across container restarts, so the registration survives
 `docker restart`.
 
+<<<<<<< Updated upstream
+
 ## What each file does
 
-| File | Role |
-|---|---|
-| `devcontainer.json` | Image, features, lifecycle commands, and the host port publish. |
-| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it. |
-| `setup-paseo.sh` | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation. |
-| `setup-claude.sh` | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation. |
-| `start-paseo.sh` | `postStartCommand`: starts the daemon. Idempotent; safe on every start. |
+| File                     | Role                                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publish.                                            |
+| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                    |
+| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.   |
+| `setup-claude.sh`        | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation. |
+| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                    |
+| =======                  |
+
+## Reach the dev server from the host
+
+The app's dev port **5175** is published to the host as `127.0.0.1:5175`, so a
+browser on the host can load the app served inside the container. Start it
+inside the container on that exact port:
+
+```bash
+npm run dev
+# → http://localhost:5175 on the host
+```
+
+`--strictPort` matters. Without it Vite silently moves to the next free port
+when 5175 is taken, and the publish then points at a closed port. Port 5175
+rather than the default 5173 keeps the dev server clear of 5173 (the Vite
+default, used by Playwright's `webServer`) and 5174 (`npm run spikes`).
+
+`server.host: true` in `vite.config.ts` binds all interfaces, which is what a
+Docker publish needs; a `127.0.0.1` bind inside the container is unreachable
+through it (the same reason the daemon listens on `0.0.0.0`).
+
+## Run the e2e tests
+
+The Chromium binary and the OS libraries it links against are installed at
+container creation (`setup-playwright.sh`), so the suite runs without further
+setup:
+
+```bash
+npm run test:e2e        # playwright test
+```
+
+`playwright.config.ts` starts its own Vite server on port 5173, so this does not
+conflict with the published dev server on 5175.
+
+`runArgs` is applied when the container is created. A container created before
+this mapping existed does not publish 5175 until it is recreated
+(`devcontainer up --rebuild`, or "Rebuild Container" in the editor).
+
+## What each file does
+
+| File                     | Role                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server).     |
+| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                            |
+| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.           |
+| `setup-claude.sh`        | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation.         |
+| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation. |
+| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                            |
+
+> > > > > > > Stashed changes
 
 ## Why these settings
 
@@ -83,6 +138,14 @@ what places the native binary — blocked, the install still exits 0 and `claude
 fails with "native binary not installed". `setup-claude.sh` therefore checks
 `claude --version` rather than trusting npm's exit code. See
 [ADR 0003](../docs/adr/0003-devcontainer-claude-code.md).
+
+Playwright's browser download alone is not enough: Chromium links against system
+libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the
+Node image does not ship. Without them `browserType.launch` fails with exit 127
+and `libnspr4.so: cannot open shared object file`, and every test fails in
+milliseconds before its body runs. `setup-playwright.sh` runs `npm ci` when
+`node_modules` is missing, then `playwright install --with-deps chromium`,
+after `apt-get update` because the image can start with an empty apt index.
 
 ## Security
 
