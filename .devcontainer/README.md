@@ -1,8 +1,9 @@
 # Devcontainer
 
 A Node 26 environment matching `package.json` (`engines.node: >=26.0.0`), with
-the Paseo CLI installed, its daemon published to the host, and the Claude Code
-CLI available inside the container.
+the Paseo CLI and its daemon, the Claude Code CLI, and Playwright's Chromium
+browser set up, and both the daemon and the app's dev server reachable from the
+host.
 
 ## Use it
 
@@ -12,8 +13,14 @@ Open the repository in a devcontainer ("Reopen in Container" in VS Code, or):
 devcontainer up --workspace-folder .
 ```
 
-That single command builds the image, installs `@getpaseo/cli` and
-`@anthropic-ai/claude-code`, configures the daemon, and starts it.
+That single command builds the image, runs each `onCreateCommand` hook in the
+table below, and starts the daemon.
+
+Creation-time settings — `runArgs` and every lifecycle command — apply only when
+the container is created, so a container created before a mapping or pin was
+added does not pick it up until it is recreated (`devcontainer up --rebuild`, or
+"Rebuild Container" in the editor). To apply only a setup-script change, run that
+script by hand instead.
 
 ## Run Claude Code inside the container
 
@@ -24,10 +31,10 @@ credentials live in the container's `~/.claude`, not on the host.
 claude --version   # → 2.1.332 (Claude Code)
 ```
 
-The version is pinned in `setup-claude.sh`. `onCreateCommand` runs only on
-container creation, so a new pin takes effect either by recreating the container
-(`devcontainer up --rebuild`) or by running `bash .devcontainer/setup-claude.sh`
-inside an existing one.
+The version is pinned in `setup-claude.sh`. A new pin takes effect on the next
+container creation, or immediately by running
+`bash .devcontainer/setup-claude.sh` inside a running container (see
+[Use it](#use-it)).
 
 The committed `.claude/settings.json` turns off AI attribution trailers on
 commits and PRs (AGENTS.md §2.3). It applies to every Claude Code session in
@@ -53,15 +60,49 @@ paseo --host localhost:6768 status
 The `serverId` is stable across container restarts, so the registration survives
 `docker restart`.
 
+## Reach the dev server from the host
+
+The app's dev port **5175** is published to the host as `127.0.0.1:5175`, so a
+browser on the host can load the app served inside the container. Start it
+inside the container on that exact port:
+
+```bash
+npm run dev
+# → http://localhost:5175 on the host
+```
+
+`--strictPort` matters. Without it Vite silently moves to the next free port
+when 5175 is taken, and the publish then points at a closed port. Port 5175
+rather than the default 5173 keeps the dev server clear of 5173 (the Vite
+default, used by Playwright's `webServer`) and 5174 (`npm run spikes`).
+
+`server.host: true` in `vite.config.ts` binds all interfaces, which is what a
+Docker publish needs; see _Why these settings_ for why a `127.0.0.1` bind does
+not work.
+
+## Run the e2e tests
+
+The Chromium binary and the OS libraries it links against are installed at
+container creation (see _Why these settings_), so the suite runs without further
+setup:
+
+```bash
+npm run test:e2e        # playwright test
+```
+
+`playwright.config.ts` starts its own Vite server on port 5173, so it does not
+conflict with the published dev server.
+
 ## What each file does
 
-| File | Role |
-|---|---|
-| `devcontainer.json` | Image, features, lifecycle commands, and the host port publish. |
-| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it. |
-| `setup-paseo.sh` | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation. |
-| `setup-claude.sh` | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation. |
-| `start-paseo.sh` | `postStartCommand`: starts the daemon. Idempotent; safe on every start. |
+| File                     | Role                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server).     |
+| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                            |
+| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.           |
+| `setup-claude.sh`        | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation.         |
+| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation. |
+| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                            |
 
 ## Why these settings
 
@@ -83,6 +124,14 @@ what places the native binary — blocked, the install still exits 0 and `claude
 fails with "native binary not installed". `setup-claude.sh` therefore checks
 `claude --version` rather than trusting npm's exit code. See
 [ADR 0003](../docs/adr/0003-devcontainer-claude-code.md).
+
+Playwright's browser download alone is not enough: Chromium links against system
+libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the
+Node image does not ship. Without them `browserType.launch` fails with exit 127
+and `libnspr4.so: cannot open shared object file`, and every test fails in
+milliseconds before its body runs. `setup-playwright.sh` runs `npm ci` when
+`node_modules` is missing, then `playwright install --with-deps chromium`,
+after `apt-get update` because the image can start with an empty apt index.
 
 ## Security
 

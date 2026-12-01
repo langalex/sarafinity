@@ -20,15 +20,15 @@ npx vp --version   # → vp v1.8.0
 
 ### Toolchain versions (from `vp toolchain`)
 
-| Tool | Version | Role |
-|---|---|---|
-| `vite-plus` | 1.8.0 | the `vp` CLI |
-| `vite` | 8.3.8 (bundled by `@voidzero-dev/vite-plus-core` 8.3.8001) | dev server, build |
-| `rolldown` | 1.2.19 | production bundler |
-| `vitest` | 5.1.1 | unit, property, type tests |
-| `oxlint` | 1.94.0 | lint |
-| `oxfmt` | 0.79.0 | format |
-| `tsrs` | 7.1.0-beta.tsrs4 | type checking inside `vp check` |
+| Tool        | Version                                                    | Role                            |
+| ----------- | ---------------------------------------------------------- | ------------------------------- |
+| `vite-plus` | 1.8.0                                                      | the `vp` CLI                    |
+| `vite`      | 8.3.8 (bundled by `@voidzero-dev/vite-plus-core` 8.3.8001) | dev server, build               |
+| `rolldown`  | 1.2.19                                                     | production bundler              |
+| `vitest`    | 5.1.1                                                      | unit, property, type tests      |
+| `oxlint`    | 1.94.0                                                     | lint                            |
+| `oxfmt`     | 0.79.0                                                     | format                          |
+| `tsrs`      | 7.1.0-beta.tsrs4                                           | type checking inside `vp check` |
 
 Node requirement: `^22.18.0 || ^24.11.0 || >=26.0.0`. This checkout was verified
 on Node 26.13.1 / npm 12.2.3.
@@ -45,19 +45,19 @@ lint/format configs, so those files would be silently ignored and misleading.
 All scripts are defined in `package.json`; run them with `npm run <name>` or call
 `vp` directly.
 
-| Task | Command | Notes |
-|---|---|---|
-| Dev server | `vp dev --port 5173` | `--port` verified. |
-| Production build | `vp build` | Rolldown. Output in `dist/`. |
-| Preview build | `vp preview` | |
-| Unit tests | `vp test run` | `vp test` also runs once; `vp test watch` for watch mode. |
-| Test with coverage | `vp test run --coverage` | **Not wired yet** — see "Known gaps". |
-| Format + lint + typecheck | `vp check` | One command, all three. |
-| Autofix format and safe lint | `vp check --fix` | |
-| Lint only | `vp lint [paths]` | Oxlint. |
-| Format only | `vp fmt [paths]` | Oxfmt. |
-| Typecheck only | `vp check --no-fmt --no-lint` | Requires `lint.options.typeAware` and `typeCheck`. |
-| Rename a file safely | `npx vp exec ...` | Runs a binary from `node_modules/.bin`. |
+| Task                         | Command                       | Notes                                                     |
+| ---------------------------- | ----------------------------- | --------------------------------------------------------- |
+| Dev server                   | `vp dev --port 5173`          | `--port` verified.                                        |
+| Production build             | `vp build`                    | Rolldown. Output in `dist/`.                              |
+| Preview build                | `vp preview`                  |                                                           |
+| Unit tests                   | `vp test run`                 | `vp test` also runs once; `vp test watch` for watch mode. |
+| Test with coverage           | `vp test run --coverage`      | **Not wired yet** — see "Known gaps".                     |
+| Format + lint + typecheck    | `vp check`                    | One command, all three.                                   |
+| Autofix format and safe lint | `vp check --fix`              |                                                           |
+| Lint only                    | `vp lint [paths]`             | Oxlint.                                                   |
+| Format only                  | `vp fmt [paths]`              | Oxfmt.                                                    |
+| Typecheck only               | `vp check --no-fmt --no-lint` | Requires `lint.options.typeAware` and `typeCheck`.        |
+| Rename a file safely         | `npx vp exec ...`             | Runs a binary from `node_modules/.bin`.                   |
 
 `vp check` stops before lint and typecheck if formatting fails. Use
 `--continue-on-error` to report everything in one pass.
@@ -70,7 +70,7 @@ forwarded to the format and lint tools instead.
 Vitest APIs come from `vite-plus/test`, not from `vitest`:
 
 ```ts
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it } from "vite-plus/test";
 ```
 
 ## Single source of truth for formatting
@@ -83,15 +83,15 @@ formatter, one config, no churn. Run `vp check --fix` and commit the result.
 These are mandated by the plan (§3, §13 M0-1) rather than chosen here, so they
 carry no ADR:
 
-| Package | Version | Why |
-|---|---|---|
-| `svelte` | 5.59.2 | plan §3: chrome only, never scene state. |
-| `@sveltejs/vite-plugin-svelte` | 7.3.2 | Svelte compile for Vite 8. |
-| `@playwright/test` | 1.65.1 | plan §12.1 integration, golden, a11y. |
-| `@types/node` | 26.6.11 | `playwright.config.ts` reads `process.env`; type-only, zero bundle cost. |
-| `rbush` | 4.0.1 | Plan §6.3 spatial index. Runtime dep, MIT, one transitive (`quickselect`, ISC). See ADR 0003. |
-| `@types/rbush` | 4.0.0 | Types for the above; dev-only. |
-| `fast-check` | 4.5.0 | Plan §12.1 property tests. Dev-only, zero bundle cost. See ADR 0003. |
+| Package                        | Version | Why                                                                                           |
+| ------------------------------ | ------- | --------------------------------------------------------------------------------------------- |
+| `svelte`                       | 5.59.2  | plan §3: chrome only, never scene state.                                                      |
+| `@sveltejs/vite-plugin-svelte` | 7.3.2   | Svelte compile for Vite 8.                                                                    |
+| `@playwright/test`             | 1.65.1  | plan §12.1 integration, golden, a11y.                                                         |
+| `@types/node`                  | 26.6.11 | `playwright.config.ts` reads `process.env`; type-only, zero bundle cost.                      |
+| `rbush`                        | 4.0.1   | Plan §6.3 spatial index. Runtime dep, MIT, one transitive (`quickselect`, ISC). See ADR 0003. |
+| `@types/rbush`                 | 4.0.0   | Types for the above; dev-only.                                                                |
+| `fast-check`                   | 4.5.0   | Plan §12.1 property tests. Dev-only, zero bundle cost. See ADR 0003.                          |
 
 `rbush`, `@types/rbush`, and `fast-check` were added with explicit approval
 (AGENTS.md §12/§17) and recorded in ADR 0003.
@@ -105,17 +105,38 @@ Adding anything beyond this list requires an ADR (AGENTS.md §12).
 
 ## Devcontainer
 
-`.devcontainer/` provides Node 26 plus two global CLIs, installed by
-`onCreateCommand` and pinned in their setup scripts:
+`.devcontainer/` provides Node 26, two global CLIs, and a Playwright-ready
+browser, installed by `onCreateCommand` and pinned in their setup scripts:
 
-| Tool | Package | Version | Script |
-|---|---|---|---|
-| Paseo daemon | `@getpaseo/cli` | 0.18.1 | `setup-paseo.sh` |
-| Claude Code | `@anthropic-ai/claude-code` | 2.1.332 | `setup-claude.sh` |
+| Tool                | Package                            | Version | Script                |
+| ------------------- | ---------------------------------- | ------- | --------------------- |
+| Paseo daemon        | `@getpaseo/cli`                    | 0.18.1  | `setup-paseo.sh`      |
+| Claude Code         | `@anthropic-ai/claude-code`        | 2.1.332 | `setup-claude.sh`     |
+| Playwright Chromium | `@playwright/test` (devDependency) | 1.65.1  | `setup-playwright.sh` |
 
 `claude` is on `PATH` inside the container after creation. Create it once with
 `devcontainer up --workspace-folder .`, then run `claude` — the first run prompts
 for login, and credentials stay in the container's `~/.claude`.
+
+Two container ports are published to host loopback by `runArgs` in
+`devcontainer.json`: the Paseo daemon at `127.0.0.1:6768` (container `6767`) and
+the app's dev server at `127.0.0.1:5175` (container `5175`). Run the dev server
+on the published port from inside the container:
+
+```bash
+vp dev --port 5175 --strictPort    # → http://localhost:5175 on the host
+```
+
+`--strictPort` is deliberate: without it Vite moves to the next free port when
+5175 is taken, and the publish then points at nothing. Host registration for the
+daemon and the full port story: `.devcontainer/README.md`.
+
+`setup-playwright.sh` installs Chromium **and** the system libraries it links
+against. The browser download alone is not enough — the Node image lacks
+`libnspr4`, `libnss3`, `libgbm` and others, so Chromium exits with 127 and every
+e2e test fails in milliseconds before its body runs. The script runs `npm ci`
+when `node_modules` is absent, refreshes the apt index, then runs
+`playwright install --with-deps chromium`.
 
 ## Claude Code settings in this repo
 
@@ -124,9 +145,10 @@ this checkout. It currently disables AI attribution trailers on commits and PRs
 (`attribution`), matching AGENTS.md §2.3. Personal preferences belong in
 `.claude/settings.local.json`, which is gitignored.
 
-Upgrading either tool means editing the pinned version and recreating the
-container (`onCreateCommand` runs once per container); for Claude Code a
-`setup-claude.sh` run inside an existing container is enough to upgrade in place.
+Upgrading a tool means editing the pinned version and recreating the container
+(`onCreateCommand` runs once per container); for Claude Code a `setup-claude.sh`
+run inside an existing container is enough to upgrade in place. Playwright's
+version is `@playwright/test` in `package.json`, not a pin in the script.
 
 Both decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for the daemon
 and [0003](adr/0003-devcontainer-claude-code.md) for Claude Code (it records why
@@ -182,11 +204,11 @@ These are deliberate omissions, not oversights:
 
 `.github/workflows/ci.yml` has three jobs:
 
-| Job | Steps |
-|---|---|
-| `check` | `npx vp check` (format + lint + typecheck) |
-| `unit` | `npx vp test run` |
-| `e2e` | `npx vp build`, then `npx playwright test` with a cached browser download |
+| Job     | Steps                                                                     |
+| ------- | ------------------------------------------------------------------------- |
+| `check` | `npx vp check` (format + lint + typecheck)                                |
+| `unit`  | `npx vp test run`                                                         |
+| `e2e`   | `npx vp build`, then `npx playwright test` with a cached browser download |
 
 Runner is `ubuntu-latest`, Node 26, `npm ci`. The Playwright report is uploaded
 as an artifact on failure. Golden-image and a11y suites are not present yet —
