@@ -23,6 +23,7 @@ import type { WorldRect } from '../shared/index.ts';
 import {
   DocumentStore,
   loadSceneFromContainer,
+  rebaseStyles,
   startIoWorker,
   type IoClient,
 } from '../persist/index.ts';
@@ -83,6 +84,8 @@ export async function attachDocument(
   const persistence = createPersistence({
     document: opened.document,
     store,
+    styles,
+    manifestStyleCount: opened.manifestStyleCount,
     now,
     recoveredEdits: opened.recoveredEdits,
   });
@@ -103,6 +106,14 @@ interface OpenedDocumentResult {
   readonly document: DocumentStore;
   readonly objects: readonly PenStroke[];
   readonly recoveredEdits: number;
+  /**
+   * Style rows the persisted file's manifest holds.
+   *
+   * A journal `add` naming a row beyond this needs a checkpoint first, so the
+   * value is the *file's* row count, not the live table's: rows interned after
+   * the file was written are exactly the ones the next append cannot describe.
+   */
+  readonly manifestStyleCount: number;
 }
 
 /** Opens the document if it exists, otherwise creates it empty. */
@@ -116,15 +127,25 @@ async function openOrCreate(options: {
   const { io, store, styles, documentId, name } = options;
   if (!(await io.exists({ name }))) {
     const document = await DocumentStore.create({ io, documentId, name, store, styles });
-    return { document, objects: [], recoveredEdits: 0 };
+    // The file the create just wrote holds exactly the live table's rows.
+    return { document, objects: [], recoveredEdits: 0, manifestStyleCount: styles.size() };
   }
   const opened = await DocumentStore.open({ io, name });
   const loaded = loadSceneFromContainer(opened.parsed);
-  // Replace the live store's contents: the session may already hold strokes the
-  // user drew during the async open, and a load must add to them, not wipe them.
+  // Phase 1: re-express strokes drawn during the async open against the
+  // document's table, which is about to replace the boot-time table. Their ids
+  // index the boot table, so they must move before `adopt` — afterwards the
+  // boot table is gone and the strokes would resolve to document rows.
+  rebindSceneStyles(store, styles, loaded.styles);
+  // Phase 2: become the document's style id space. Every id in the file —
+  // checkpoint and journal alike — is an index into this table.
+  styles.adopt(loaded.styles.toSpecs());
+  // Add the document's strokes without wiping the ones already in the store
+  // (they were either drawn during the open or were persisted ids the live
+  // session already holds).
   const existing = new Set(store.queryVisible(EVERYWHERE).map((object) => object.id));
   for (const object of loaded.store.queryVisible(EVERYWHERE)) {
-    if (object.kind === 'pen' && !existing.has(object.id)) {
+    if (!existing.has(object.id)) {
       store.apply({ kind: 'add', object });
     }
   }
@@ -137,7 +158,37 @@ async function openOrCreate(options: {
     document,
     objects: loaded.store.queryVisible(EVERYWHERE).filter(isPenStroke),
     recoveredEdits: loaded.replayedRecords,
+    // The manifest's rows, not the live table's: boot interns a style for the
+    // active tool before the file opens, so the table can already hold a row the
+    // file does not.
+    manifestStyleCount: opened.parsed.styles.length,
   };
+}
+
+/**
+ * Rewrites the styles of strokes already in the live scene onto the document's
+ * table, keeping their identities and geometry.
+ *
+ * Remove-then-add rather than a silent field assignment: the store is the one
+ * funnel every edit goes through, so this keeps the spatial index and the dirty
+ * rect correct. It happens before the persistence observer attaches, so the
+ * rewrite is never journaled.
+ *
+ * @param store - The live scene.
+ * @param from - The table the strokes' style ids currently index.
+ * @param to - The document's table, which is about to replace `from`.
+ */
+function rebindSceneStyles(store: SceneStore, from: StyleTable, to: StyleTable): void {
+  for (const object of store.queryVisible(EVERYWHERE)) {
+    if (object.kind !== 'pen') {
+      continue;
+    }
+    // A same-numbered id is not the same style: `from` and `to` are different
+    // tables, so the rewrite has to happen even when the numbers coincide.
+    const rebased = rebaseStyles(to, object, from);
+    store.remove(object.id);
+    store.apply({ kind: 'add', object: rebased });
+  }
 }
 
 /** The world rect covering the document's bounded coordinate space (plan A5). */

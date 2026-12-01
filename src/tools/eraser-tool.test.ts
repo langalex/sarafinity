@@ -150,6 +150,35 @@ describe('EraserTool', () => {
     expect(store.get(objectId('thick'))).toBeUndefined();
   });
 
+  it('re-reads a live radius per probe, so a size change takes effect mid-session', () => {
+    // M2-14: the settings bar's size slider feeds a callback, not a captured
+    // number. A far stroke is out of reach of a 5-unit probe and inside a 40-unit
+    // one, and both must be judged against the radius current at that probe.
+    let radius = 5;
+    const { tool, store, styles } = harness({ radiusWorld: () => radius });
+    // A centreline at y = 30, i.e. 30 units from the probe at the origin.
+    store.add(
+      line('far', styles.intern(STYLE_SPEC), {
+        bbox: { minXWorld: 0, minYWorld: 25, maxXWorld: 100, maxYWorld: 35 },
+        geometry: {
+          xs: new Float32Array([0, 100]),
+          ys: new Float32Array([30, 30]),
+          pressure: null,
+        },
+      }),
+    );
+    expect(tool.wouldEraseAt({ xWorld: 50, yWorld: 0 })).toBe(false);
+    radius = 40;
+    expect(tool.wouldEraseAt({ xWorld: 50, yWorld: 0 })).toBe(true);
+  });
+
+  it('rejects a live radius that becomes unusable rather than erasing nothing', () => {
+    // A callback is the only way a bad radius can appear after construction
+    // (a corrupt setting or a non-finite zoom); it must fail loudly at the probe.
+    const { tool } = harness({ radiusWorld: () => Number.NaN });
+    expect(() => tool.eraseAt({ xWorld: 0, yWorld: 0 })).toThrow(RangeError);
+  });
+
   it('rejects a non-finite probe instead of erasing nothing silently', () => {
     const { tool } = harness();
     expect(() => tool.eraseAt({ xWorld: Number.NaN, yWorld: 0 })).toThrow(RangeError);

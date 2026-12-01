@@ -115,6 +115,21 @@ describe('buildTileDrawPlan', () => {
     expect(forward.runs).toHaveLength(backward.runs.length);
   });
 
+  it('paints time-sortable ULID strokes in the order they were drawn', () => {
+    // This is why the id is a ULID: it breaks the equal-`z` tie by code unit,
+    // and a ULID's prefix is its creation millisecond, so two strokes at the
+    // same `z` paint oldest-first however the object list arrives. With the
+    // old `stroke-N` ids the same order held; the ULID keeps it across tabs.
+    const first = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+    const second = '01ARZ3NDEKTV8Y7S8KJ2M5P0NT';
+    const plan = buildTileDrawPlan({
+      objects: [stroke(second, { styleId: 2 }), stroke(first)],
+      styleOf,
+      tile,
+    });
+    expect(plan.runs.map((run) => run.colorHex)).toEqual(['#1a1a1a', '#d93a2b']);
+  });
+
   it('orders layers before z, so a higher layer covers a lower one at any z', () => {
     const plan = buildTileDrawPlan({
       objects: [

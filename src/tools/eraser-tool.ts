@@ -37,8 +37,16 @@ export interface EraserToolOptions {
   readonly store: SceneStore;
   readonly undo: UndoStack;
   readonly styles: StyleTable;
-  /** Eraser radius in world units, from the tool settings (plan §7.5). */
-  readonly radiusWorld: number;
+  /**
+   * Eraser radius in world units, as a live value (plan §7.5; M2-14).
+   *
+   * A callback rather than a number because the radius now follows the eraser's
+   * own screen-space size setting and the camera zoom (ADR 0008 applied to the
+   * eraser): it must be re-read per probe, not captured at construction. A plain
+   * number remains legal for a test or a caller with a fixed probe, so the
+   * component stays usable without a settings store.
+   */
+  readonly radiusWorld: number | (() => number);
   /** Called once per `eraseAt` that removed at least one object. */
   readonly onErase: (removed: readonly ObjectId[]) => void;
 }
@@ -55,8 +63,12 @@ export class EraserTool {
   private readonly options: EraserToolOptions;
 
   constructor(options: EraserToolOptions) {
-    if (!Number.isFinite(options.radiusWorld) || options.radiusWorld <= 0) {
-      throw new RangeError(`eraser radius must be positive, got ${String(options.radiusWorld)}`);
+    // Validate the fixed form eagerly; a callback is validated per probe, where
+    // its value actually exists. A callback that can never be finite would be a
+    // wiring bug, but checking it here would mean calling it before the store
+    // and camera it closes over are ready.
+    if (typeof options.radiusWorld === 'number') {
+      assertRadius(options.radiusWorld);
     }
     this.options = options;
   }
@@ -102,12 +114,22 @@ export class EraserTool {
     return this.hitsAt(point).length > 0;
   }
 
+  /** The current probe radius: a fixed number or the live callback's value. */
+  private radiusWorld(): number {
+    const radius =
+      typeof this.options.radiusWorld === 'number'
+        ? this.options.radiusWorld
+        : this.options.radiusWorld();
+    assertRadius(radius);
+    return radius;
+  }
+
   /** The strokes under a probe, via the bbox pass and then the exact pass. */
   private hitsAt(point: WorldPoint) {
     const probe: EraseProbe = {
       xWorld: point.xWorld,
       yWorld: point.yWorld,
-      radiusWorld: this.options.radiusWorld,
+      radiusWorld: this.radiusWorld(),
     };
     const reach = probeQueryRect(probe, this.options.styles.maxWidthWorld() / 2);
     const candidates = this.options.store.queryVisible(reach);
@@ -116,5 +138,22 @@ export class EraserTool {
       (object) => this.options.styles.get(object.styleId)?.widthWorld ?? 0,
       probe,
     );
+  }
+}
+
+/**
+ * Validates a probe radius.
+ *
+ * A zero or negative radius silently erases nothing, and a `NaN` poisons the
+ * query rect so the spatial index returns everything or nothing depending on the
+ * implementation — both read as a broken eraser. Failing here makes the cause a
+ * stack trace instead.
+ *
+ * @param radius - The candidate radius in world units.
+ * @throws RangeError when it is not a positive finite number.
+ */
+function assertRadius(radius: number): void {
+  if (!Number.isFinite(radius) || radius <= 0) {
+    throw new RangeError(`eraser radius must be positive, got ${String(radius)}`);
   }
 }

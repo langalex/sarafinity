@@ -111,3 +111,49 @@ test('number keys pick palette colours', async ({ page }) => {
   await page.keyboard.press('0');
   await expect(tray.getByRole('button', { name: 'Black' })).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('the tray becomes a left rail in landscape and says so to a screen reader', async ({
+  page,
+}) => {
+  // Plan §7.6: "Bottom dock in portrait, left rail in landscape on iPad".
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/');
+  const tray = page.getByRole('toolbar', { name: 'Colour palette' });
+  await expect(tray).toBeVisible();
+  await expect(tray).toHaveAttribute('aria-orientation', 'vertical');
+
+  const box = await tray.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  if (box === null || viewport === null) {
+    return;
+  }
+  // Left edge, vertically centred: the rail sits where a thumb reaches when the
+  // tablet is held sideways, not at the foot.
+  expect(box.x).toBeLessThan(60);
+  const boxCentreY = box.y + box.height / 2;
+  expect(Math.abs(boxCentreY - viewport.height / 2)).toBeLessThan(40);
+  // Two columns of nine, taller than it is wide.
+  expect(box.height).toBeGreaterThan(box.width);
+  // Every swatch is still a 48 pt target.
+  for (const swatch of await tray.getByRole('button').all()) {
+    const swatchBox = await swatch.boundingBox();
+    expect(swatchBox?.width ?? 0).toBeGreaterThanOrEqual(48);
+    expect(swatchBox?.height ?? 0).toBeGreaterThanOrEqual(48);
+  }
+});
+
+test('the tray returns to a bottom dock in portrait', async ({ page }) => {
+  await page.setViewportSize({ width: 834, height: 1194 });
+  await page.goto('/');
+  const tray = page.getByRole('toolbar', { name: 'Colour palette' });
+  await expect(tray).toHaveAttribute('aria-orientation', 'horizontal');
+  const box = await tray.boundingBox();
+  const viewport = page.viewportSize();
+  if (box === null || viewport === null) {
+    return;
+  }
+  // Flush with the bottom of the viewport, not the left edge.
+  expect(box.y + box.height).toBeGreaterThan(viewport.height - 40);
+});

@@ -161,6 +161,26 @@ describe('PersistenceService checkpoint trigger', () => {
   });
 });
 
+describe('PersistenceService absorbed checkpoints', () => {
+  it('advances the LSN for edits a checkpoint absorbed', () => {
+    const { service } = harness();
+    service.record({ kind: 'add', object: stroke('a') });
+    // The checkpoint absorbed two further edits without journaling them.
+    service.markAbsorbed(2);
+    expect(service.persistedLsn()).toBe(3);
+    // The next journaled record sorts after the absorbed edits.
+    service.record({ kind: 'add', object: stroke('b') });
+    expect(service.persistedLsn()).toBe(3);
+  });
+
+  it('ignores a zero or negative absorbed count', () => {
+    const { service } = harness({ initialLsn: 5 });
+    service.markAbsorbed(0);
+    service.markAbsorbed(-2);
+    expect(service.persistedLsn()).toBe(5);
+  });
+});
+
 describe('PersistenceService recovery notice', () => {
   it('records the number of replayed edits for a one-time notice', () => {
     const { service } = harness();

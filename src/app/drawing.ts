@@ -42,9 +42,7 @@ import {
   StyleTable,
   UndoStack,
   layerId,
-  objectId,
   penPreset,
-  type ObjectId,
   type StyleSpec,
 } from '../scene/index.ts';
 import {
@@ -59,20 +57,14 @@ import {
   ToolSettingsStore,
   type ToolSettings,
 } from '../tool-settings/index.ts';
-import { ToolInputRouter, type ToolHost } from '../input/index.ts';
+import { ToolInputRouter } from '../input/index.ts';
 import { DirtyTileQueue, type TileProducer } from './dirty-tile-queue.ts';
 import { createHistoryCommands } from './undo-invalidation.ts';
+import { createToolHost } from './tool-host.ts';
+import { createEraserRadiusWorld } from './eraser-radius.ts';
 import type { WorldRect } from '../shared/index.ts';
+import { createObjectIdFactory } from './object-id-factory.ts';
 
-/**
- * Eraser radius in world units, about three pen widths.
- *
- * Plan §7.3 gives no number; the constraint is that it must be comfortably wider
- * than the pen's ink so a user can erase a stroke without pixel-hunting, and the
- * cursor must be visible at zoom 1. Twelve world units is a 24-unit circle at
- * 100% — roughly a fingertip at typical tablet dpi.
- */
-const DEFAULT_ERASER_RADIUS_WORLD = 12;
 /** One base layer until layers are user-visible (ADR 0006). */
 const BASE_LAYER = layerId('base');
 
@@ -198,7 +190,6 @@ export function createDrawingSession(options: DrawingSessionOptions): DrawingSes
   const styles = new StyleTable();
   const undo = new UndoStack();
   const styleFor = createStyleResolver(styles, settings, camera);
-  const styleId = styleFor(settings.activeTool());
   const toolState: ToolSelection = { current: settings.activeTool(), cursor: null };
 
   // The default rasterizer needs an offscreen canvas, absent under `node`; a
@@ -206,33 +197,89 @@ export function createDrawingSession(options: DrawingSessionOptions): DrawingSes
   const rasterizer = options.rasterizer || createDefaultRasterizer(camera, styles, store);
 
   const queue = new DirtyTileQueue(onTile);
-  const session = createToolSession({
+  const tools = buildGesturePath({
     store,
-    undo,
     styles,
-    styleId,
+    undo,
+    queue,
     camera,
+    requestFrame,
+    toWorld,
     styleFor,
     toolState,
+    settings,
   });
-  const eraser = createEraser({ store, undo, styles, queue, camera, requestFrame });
-  const router = new ToolInputRouter(
-    createToolHost({ session, eraser, toolState, toWorld, requestFrame, queue, camera }),
-  );
   return assembleSession({
-    router,
+    ...tools,
     store,
     styles,
     undo,
     queue,
     rasterizer,
-    session,
-    eraser,
     settings,
     toolState,
     camera,
     requestFrame,
   });
+}
+
+/**
+ * Builds the input-facing half of a session: the tool session, the eraser, its
+ * live radius, and the router that arbitrates between them.
+ *
+ * Extracted from {@link createDrawingSession} for the AGENTS.md §6 size limit;
+ * the split is also the real seam: everything here exists to turn a pointer
+ * gesture into a scene edit, and it is the only part a non-drawing app would
+ * replace.
+ *
+ * @param options - Scene, style table, undo, queue, camera, and settings.
+ * @returns The tool session, eraser, router, and the eraser's radius reader.
+ */
+function buildGesturePath(options: {
+  readonly store: SceneStore;
+  readonly styles: StyleTable;
+  readonly undo: UndoStack;
+  readonly queue: DirtyTileQueue;
+  readonly camera: () => CameraState;
+  readonly requestFrame: () => void;
+  readonly toWorld: DrawingSessionOptions['toWorld'];
+  readonly styleFor: (tool: ToolKind) => number;
+  readonly toolState: ToolSelection;
+  readonly settings: ToolSettingsStore;
+}): {
+  readonly session: ToolSession;
+  readonly eraser: EraserTool;
+  readonly router: ToolInputRouter;
+  readonly eraserRadiusWorld: () => number;
+} {
+  const { store, styles, undo, queue, camera, requestFrame, toWorld } = options;
+  const { styleFor, toolState, settings } = options;
+  const session = createToolSession({
+    store,
+    undo,
+    styles,
+    styleId: styleFor(settings.activeTool()),
+    camera,
+    styleFor,
+    toolState,
+  });
+  const eraserRadiusWorld = createEraserRadiusWorld(
+    () => settings.forTool('eraser').widthPx,
+    camera,
+  );
+  const eraser = createEraser({
+    store,
+    undo,
+    styles,
+    queue,
+    camera,
+    requestFrame,
+    radiusWorld: eraserRadiusWorld,
+  });
+  const router = new ToolInputRouter(
+    createToolHost({ session, eraser, toolState, toWorld, requestFrame, queue, camera }),
+  );
+  return { session, eraser, router, eraserRadiusWorld };
 }
 
 /** Collaborators {@link createToolSession} closes over. */
@@ -263,7 +310,9 @@ function createToolSession(pieces: ToolSessionPieces): ToolSession {
     undo,
     styles,
     styleId,
-    nextId: createIdFactory(),
+    // The clock is read once per commit, for identity only; ids sort by the
+    // gesture's millisecond, which is the renderer's tie-break for paint order.
+    nextId: createObjectIdFactory({ clock: () => Date.now() }),
     layerId: BASE_LAYER,
     z: 0,
     camera,
@@ -340,6 +389,8 @@ interface EraserPieces {
   readonly queue: DirtyTileQueue;
   readonly camera: () => CameraState;
   readonly requestFrame: () => void;
+  /** The eraser's live world radius (see `eraser-radius.ts`). */
+  readonly radiusWorld: () => number;
 }
 
 /**
@@ -352,12 +403,12 @@ interface EraserPieces {
  * ideal tile renders, so a stale one is visible content.
  */
 function createEraser(pieces: EraserPieces): EraserTool {
-  const { store, undo, styles, queue, camera, requestFrame } = pieces;
+  const { store, undo, styles, queue, camera, requestFrame, radiusWorld } = pieces;
   return new EraserTool({
     store,
     undo,
     styles,
-    radiusWorld: DEFAULT_ERASER_RADIUS_WORLD,
+    radiusWorld,
     onErase: () => {
       const dirty = store.takeDirty();
       const lod = idealLod(camera());
@@ -408,6 +459,8 @@ interface SessionPieces {
   readonly toolState: ToolSelection;
   readonly camera: () => CameraState;
   readonly requestFrame: () => void;
+  /** The eraser's live world radius, shared with the overlay cursor. */
+  readonly eraserRadiusWorld: () => number;
 }
 
 /**
@@ -420,7 +473,7 @@ interface SessionPieces {
  */
 function assembleSession(pieces: SessionPieces): DrawingSession {
   const { router, store, styles, undo, queue, rasterizer, session, eraser } = pieces;
-  const { settings, toolState, camera, requestFrame } = pieces;
+  const { settings, toolState, camera, requestFrame, eraserRadiusWorld } = pieces;
   const history = createHistoryCommands({ undo, store, queue, router, requestFrame });
   return {
     router,
@@ -451,7 +504,7 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
     setTool: (tool: ToolKind): void => {
       selectTool({ session, toolState, settings, requestFrame }, tool);
     },
-    eraserRadiusWorld: () => DEFAULT_ERASER_RADIUS_WORLD,
+    eraserRadiusWorld: () => eraserRadiusWorld(),
     eraserOverInk: (point: WorldPoint): boolean => eraser.wouldEraseAt(point),
     setEraserCursor: (point: WorldPoint | null): void => {
       toolState.cursor = point;
@@ -497,96 +550,6 @@ function selectTool(deps: ToolSelectionDeps, tool: ToolKind): void {
     toolState.cursor = null;
   }
   requestFrame();
-}
-
-/** Collaborators the tool host needs; bundled to stay inside the §6 param limit. */
-interface ToolHostDeps {
-  readonly session: ToolSession;
-  readonly eraser: EraserTool;
-  readonly toolState: { current: ToolKind };
-  readonly toWorld: (xPx: number, yPx: number, pressure: number | undefined) => PenSample;
-  readonly requestFrame: () => void;
-  readonly queue: DirtyTileQueue;
-  readonly camera: () => CameraState;
-}
-
-/**
- * Builds the tool host the router drives.
- *
- * The host switches on the active tool, so the router's arbitration (which
- * pointer draws, palm rejection, coalescing) is shared and only the *effect* of
- * a gesture differs. That keeps the eraser from needing its own input path.
- *
- * Commit is the interesting case: it enqueues the reported tiles and asks for a
- * frame, so the ink appears in tiles on the next frame rather than synchronously
- * inside the input handler (plan §4.2 invariant 1). The eraser's tile queueing
- * lives in its `onErase` callback for the same reason.
- */
-function createToolHost(deps: ToolHostDeps): ToolHost {
-  const { session, eraser, toolState, toWorld, requestFrame, queue, camera } = deps;
-  /** The world point the current erase gesture last reported. */
-  let erasePoint: WorldPoint | null = null;
-
-  return {
-    toWorld,
-    begin: (sample) => {
-      if (toolState.current === 'eraser') {
-        erasePoint = { xWorld: sample.xWorld, yWorld: sample.yWorld };
-        eraser.eraseAt(erasePoint);
-        return;
-      }
-      session.begin(sample);
-    },
-    update: (samples) => {
-      if (toolState.current === 'eraser') {
-        // Every coalesced sample is one erase probe: a fast drag must not skip
-        // over a stroke between frames, so the batch is applied in full rather
-        // than only at its last position.
-        for (const sample of samples) {
-          erasePoint = { xWorld: sample.xWorld, yWorld: sample.yWorld };
-          eraser.eraseAt(erasePoint);
-        }
-        return;
-      }
-      session.update(samples);
-    },
-    end: (sample) => {
-      if (toolState.current === 'eraser') {
-        erasePoint = null;
-        // The last sample of a tap or a short drag; `begin` already handled the
-        // pointer-down position, and re-erasing is a no-op.
-        eraser.eraseAt({ xWorld: sample.xWorld, yWorld: sample.yWorld });
-        requestFrame();
-        return;
-      }
-      const result = session.end(sample);
-      if (result.stroke !== undefined) {
-        // The commit reports tiles at the commit-time LOD. Coarser LODs are
-        // invalidated lazily by the renderer when the camera reaches them
-        // (plan M2-8 note), so only the ideal LOD is queued here.
-        queue.pushAll(result.dirtyTiles);
-        // Also invalidate the ancestors that may be composited as a fallback
-        // while the ideal tile renders: a stale ancestor is visible content.
-        queue.pushAncestors(result.dirtyWorld, idealLod(camera()));
-      }
-      requestFrame();
-    },
-    cancel: () => {
-      erasePoint = null;
-      session.cancel();
-    },
-    isDrawing: () => (toolState.current === 'eraser' ? erasePoint !== null : session.isDrawing()),
-    requestFrame,
-  };
-}
-
-/** A deterministic id factory: sortable and stable, no clock (AGENTS.md §6). */
-function createIdFactory(): () => ObjectId {
-  let next = 0;
-  return () => {
-    next += 1;
-    return objectId(`stroke-${String(next).padStart(8, '0')}`);
-  };
 }
 
 /** The world rect a tile covers, re-derived here to avoid a render import cycle. */

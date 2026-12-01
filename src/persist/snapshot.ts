@@ -19,6 +19,11 @@
  * returned inverses are discarded: a load is not an undoable user edit, and the
  * undo stack starts empty. The store's revision still advances, which is what
  * marks the tiles dirty for the first paint.
+ *
+ * A stroke's `styleId` is only meaningful against the table it was written
+ * with. The app adopts the document's table (`StyleTable.adopt`) before
+ * applying its strokes, and {@link rebaseStyles} moves a stroke drawn during
+ * the async open onto that table.
  */
 
 import { SceneStore, StyleTable, type SceneObject, type StyleSpec } from '../scene/index.ts';
@@ -139,4 +144,39 @@ export function loadSceneFromContainer(parsed: ParsedContainer): LoadedScene {
  */
 function applyJournalRecord(store: SceneStore, record: JournalRecord): void {
   store.apply(record.op);
+}
+
+/**
+ * Expresses a stroke in another table's id space.
+ *
+ * Used for a stroke the user drew **during** the async open. That stroke was
+ * interned in the boot-time table; then the document's table replaced it, and
+ * the stroke's `styleId` now indexes a different table — the wrong colour and
+ * width, or no row at all. Interns the stroke's own row into the target table,
+ * which is value-deduplicated, so the common case costs one `Map` lookup.
+ *
+ * @param target - The table the scene will resolve the stroke through.
+ * @param object - The stroke to re-express.
+ * @param source - The table the stroke's `styleId` currently indexes.
+ * @returns The stroke, with a `styleId` valid in `target`.
+ * @throws Error when the source table has no row for the stroke, which means
+ *   the caller passed the wrong table and must not be papered over.
+ */
+export function rebaseStyles(
+  target: StyleTable,
+  object: SceneObject,
+  source: StyleTable,
+): SceneObject {
+  // Exhaustive by construction: every kind the scene holds today is a pen, and
+  // a new kind lands here with a compile error rather than a silent skip.
+  if (object.kind !== 'pen') {
+    return object;
+  }
+  const spec = source.get(object.styleId);
+  if (spec === undefined) {
+    throw new Error(
+      `snapshot: stroke ${String(object.id)} references style ${String(object.styleId)}, missing from its table`,
+    );
+  }
+  return { ...object, styleId: target.intern(spec) };
 }
