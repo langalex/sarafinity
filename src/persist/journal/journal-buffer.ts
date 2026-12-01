@@ -74,6 +74,27 @@ export class JournalBuffer {
   }
 
   /**
+   * Consumes sequence numbers for edits a checkpoint already reflects.
+   *
+   * The checkpoint path holds back ops it cannot journal safely — an `add` whose
+   * style row the manifest lacks — and writes them into a new checkpoint
+   * instead. They are not journal records, but they are edits, so they must
+   * still advance the LSN: the next journal record has to sort after them or
+   * replay would apply it out of order. Nothing is queued here; the checkpoint
+   * is what makes these durable.
+   *
+   * @param count - How many sequence numbers to consume.
+   * @returns The highest sequence number consumed; the buffer's LSN when 0.
+   */
+  reserve(count: number): number {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new RangeError(`journal: reserve needs a non-negative integer, got ${String(count)}`);
+    }
+    this.lsn += count;
+    return this.lsn;
+  }
+
+  /**
    * Encodes every pending record and clears the buffer.
    *
    * @returns A snapshot: the framed bytes plus the records they encode, so a

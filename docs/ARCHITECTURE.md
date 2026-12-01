@@ -401,6 +401,15 @@ a tool router for input and a `DrawingSession` for the frame body. Its rules:
   (ADR 0008). This is the one place with both the settings and the camera; `scene`
   stays zoom-agnostic, and the committed stroke keeps the world width the gesture
   implied.
+- **Ids are time-sortable ULIDs, minted without consulting the store.**
+  `object-id-factory.ts` mints a 26-character ULID whose prefix is the creation
+  millisecond. It needs no store probe because the random tail cannot re-issue a
+  loaded id, and two tabs (M4-11 locking is not built) cannot collide either.
+  The renderer breaks an equal-`z` tie on the id, so the time prefix is what
+  makes two strokes at the same `z` paint in drawing order; within a session the
+  factory steps the id forward when the millisecond has not advanced, keeping a
+  session's history strictly ordered. A document written by the old counter
+  build (`stroke-00000001`) still opens: ids are opaque strings.
 
 The **pan filler** rasterizes visible tiles that are not resident: a revealed tile
 has never been drawn, so it is not dirty, it is simply absent. Dirty tiles are
@@ -504,6 +513,7 @@ that implements it.
 | `journal/journal-buffer.ts` | pending records + LSN assignment + a failed-write restore |
 | `service.ts` | autosave policy: debounce, retry, checkpoint trigger, recovery count |
 | `snapshot.ts` | the scene↔container bridge (only file that knows both worlds) |
+| `style-guard.ts` | "does this op need a checkpoint before it can be journaled?" |
 | `document-store.ts` | create / open / append / checkpoint over an `IoClient` |
 | `io/protocol.ts` | validated request/response unions shared by both sides |
 | `io/opfs-store.ts` | OPFS range reads and appends, one handle per document |
@@ -533,6 +543,28 @@ Load-bearing rules:
   load's accumulated dirty bbox into queued tiles (`invalidateWorld`), or the
   store is full and the screen is blank. This was a real bug the reload e2e
   caught.
+- **A document's style table is its style id space.** The manifest stores style
+  row `i` as id `i`, and every stroke in the file — checkpointed or journaled —
+  names an id in that space. The app therefore *adopts* the loaded table
+  (`StyleTable.adopt`) rather than interning its rows into the boot-time table,
+  which would shift every id; strokes drawn during the async open are first
+  remapped onto it (`snapshot.rebaseStyles`), and the load's ids win when a
+  drawn stroke happens to share one. Getting this wrong paints loaded ink in the
+  boot-time colour and width, or leaves it invisible when the loaded id has no
+  boot-time row.
+- **A style row travels only in the manifest.** A journal `add` carries an
+  object's `styleId` but not the style itself, so a stroke drawn with a colour
+  interned after the checkpoint cannot be journaled without leaving a reference
+  the file cannot resolve. `persist/style-guard.ts` detects that op, and the
+  autosave path withholds it until a checkpoint has rewritten the manifest from
+  the live table; the checkpoint is what makes the edit durable, and the
+  withheld op's LSN is still spent so the next record sorts after it. The cost
+  is one compaction on the first stroke of each new colour, not one per stroke.
+- **Stroke ids are ULIDs, so a load and a new stroke cannot collide.** A session
+  starts empty and the document attaches asynchronously, so the first stroke can
+  be minted before the load lands. A ULID's random tail makes it unique without
+  the session knowing what the document holds, which is what the old counter
+  could not promise; `app/object-id-factory.ts` owns the format.
 - **The worker holds one store for its life.** A store owns an open OPFS access
   handle and the platform allows one per file; building a store per request left
   the previous handle open and the second request failed `STORAGE_LOCKED`. This
