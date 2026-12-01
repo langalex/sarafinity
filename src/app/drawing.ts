@@ -43,9 +43,7 @@ import {
   StyleTable,
   UndoStack,
   layerId,
-  objectId,
   penPreset,
-  type ObjectId,
   type StyleSpec,
 } from '../scene/index.ts';
 import {
@@ -66,6 +64,7 @@ import { createHistoryCommands } from './undo-invalidation.ts';
 import { createToolHost } from './tool-host.ts';
 import { createEraserRadiusWorld } from './eraser-radius.ts';
 import type { WorldRect } from '../shared/index.ts';
+import { createObjectIdFactory } from './object-id-factory.ts';
 
 /** One base layer until layers are user-visible (ADR 0006). */
 const BASE_LAYER = layerId('base');
@@ -325,7 +324,9 @@ function createToolSession(pieces: ToolSessionPieces): ToolSession {
     undo,
     styles,
     styleId,
-    nextId: createIdFactory(),
+    // The clock is read once per commit, for identity only; ids sort by the
+    // gesture's millisecond, which is the renderer's tie-break for paint order.
+    nextId: createObjectIdFactory({ clock: () => Date.now() }),
     layerId: BASE_LAYER,
     z: 0,
     camera,

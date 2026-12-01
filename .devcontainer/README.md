@@ -111,7 +111,7 @@ The daemon listens on `0.0.0.0:6767` **inside** the container, because a
 is set to `true` so the `Host` header Docker's proxy sends is accepted.
 
 The host side is `127.0.0.1:6768` rather than `6767` because the host's own
-Paseo daemon already occupies `6767`. The publish is done with `runArgs`
+Paseo daemon already occupies `6767`. Both publishes are done with `runArgs`
 (`--publish`), not `forwardPorts`; `forwardPorts` is editor-mediated and does not
 publish anything at the Docker level.
 
@@ -139,8 +139,12 @@ The container daemon runs without a password and is published to host loopback
 only. It is not reachable from the LAN. Binding it to `0.0.0.0` on the host, or
 adding a tunnel to it, requires setting `daemon.auth.password` first.
 
-## Changing the port
+## Changing the ports
 
-The host port appears in `devcontainer.json` (`runArgs`) and in the message
-printed by `start-paseo.sh`. If you change it, update both and re-register the
-host with `paseo host add`.
+Two host mappings are hard-coded in `devcontainer.json` (`runArgs`): `6768` for
+the Paseo daemon and `5175` for the app's dev server. The daemon port also
+appears in the message printed by `start-paseo.sh`. If you change it, update
+both and re-register the host with `paseo host add`. If you change the dev port,
+update the mapping and the `vp dev --port` command you run inside the container
+to match. `runArgs` takes effect at container creation, so recreate the container
+after any change.

@@ -102,3 +102,60 @@ describe('DEFAULT_STYLE_ID', () => {
     expect(table.intern(INK)).toBe(DEFAULT_STYLE_ID);
   });
 });
+
+describe('StyleTable.adopt', () => {
+  const BLUE: StyleSpec = {
+    colorHex: '#2B6CB0',
+    opacity: 0.4,
+    widthWorld: 12,
+    blend: 'multiply',
+    preset: 'marker',
+  };
+
+  it('replaces the table so row i is id i, as the manifest stores it', () => {
+    const table = new StyleTable();
+    // A boot-time row the document does not share must not survive adoption and
+    // shift the document's ids by one.
+    table.intern(INK);
+    table.adopt([INK, BLUE]);
+    expect(table.size()).toBe(2);
+    expect(table.get(1)?.colorHex).toBe('#1A1A1A');
+    expect(table.get(2)?.colorHex).toBe('#2B6CB0');
+  });
+
+  it('adopts an empty table for a document with no styles', () => {
+    const table = new StyleTable();
+    table.intern(INK);
+    table.adopt([]);
+    expect(table.size()).toBe(0);
+    expect(table.get(1)).toBeUndefined();
+  });
+
+  it('re-interns adopted rows, so interning the same value returns its id', () => {
+    const table = new StyleTable();
+    table.adopt([INK]);
+    expect(table.intern({ ...INK })).toBe(1);
+    expect(table.size()).toBe(1);
+  });
+
+  it('leaves the table unchanged when a row is invalid', () => {
+    const table = new StyleTable();
+    table.intern(INK);
+    expect(() => table.adopt([INK, { ...BLUE, opacity: 2 }])).toThrow(RangeError);
+    // The failed batch must not half-adopt: the boot row is still resolvable.
+    expect(table.size()).toBe(1);
+    expect(table.get(1)?.colorHex).toBe('#1A1A1A');
+  });
+});
+
+describe('StyleTable.toSpecs', () => {
+  it('returns the rows in id order as a detached snapshot', () => {
+    const table = new StyleTable();
+    table.intern(INK);
+    const specs = table.toSpecs();
+    expect(specs.map((spec) => spec.colorHex)).toEqual(['#1A1A1A']);
+    // A snapshot, not a view: a later intern cannot mutate what a caller holds.
+    table.intern({ ...INK, colorHex: '#C53030' });
+    expect(specs).toHaveLength(1);
+  });
+});

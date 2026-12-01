@@ -117,6 +117,34 @@ export class PersistenceService {
   }
 
   /**
+   * Notes an edit that is not journaled, so the debounce clock covers it.
+   *
+   * The checkpoint lane withholds an `add` whose style row the manifest lacks;
+   * the edit is real and must start the same debounce window a journaled edit
+   * would, or {@link isEditDebounceDue} would never see it as due.
+   */
+  noteUnjournaledEdit(): void {
+    this.lastEditAtMs = this.now();
+  }
+
+  /**
+   * True when the edit debounce has elapsed since the last edit.
+   *
+   * The checkpoint lane needs this on its own: its edits are *withheld* from the
+   * journal, so {@link poll} would see an empty buffer and never consider them
+   * due. Waiting the same window is what keeps a checkpoint out of the frame a
+   * colour change lands on (plan §9.5: checkpoints are idle work).
+   *
+   * @returns True when an edit happened and its debounce window has passed.
+   */
+  isEditDebounceDue(): boolean {
+    if (this.lastEditAtMs === undefined) {
+      return false;
+    }
+    return this.now() - this.lastEditAtMs >= this.debounceMs;
+  }
+
+  /**
    * The write `poll` most recently started, so a caller can await it.
    *
    * `poll` cannot return a promise without putting the I/O in the frame body's
@@ -148,6 +176,25 @@ export class PersistenceService {
     return this.inFlight;
   }
 
+  /**
+   * Consumes LSNs for edits a checkpoint absorbed instead of journaling.
+   *
+   * The journal is the source of truth for sequence order; when an op reaches
+   * disk through a checkpoint rather than an append, its sequence still has to
+   * be spent, or the next record would reuse a number the checkpoint now covers.
+   * The checkpoint is durable by the time this is called, so the persisted LSN
+   * advances with it.
+   *
+   * @param count - How many edits the checkpoint absorbed.
+   */
+  markAbsorbed(count: number): void {
+    if (!Number.isInteger(count) || count <= 0) {
+      return;
+    }
+    this.journal.reserve(count);
+    this.durableLsn = Math.max(this.durableLsn, this.journal.highestLsn());
+  }
+
   /** The highest LSN known to be durable. */
   persistedLsn(): number {
     return this.durableLsn;
@@ -156,6 +203,19 @@ export class PersistenceService {
   /** The last write failure's message, for the user-facing save indicator. */
   lastError(): string | undefined {
     return this.lastErrorValue;
+  }
+
+  /**
+   * Records a failed checkpoint for the same save indicator a failed append uses.
+   *
+   * The checkpoint lane is part of autosave's durability story, so a failure
+   * there must reach the user through one vocabulary rather than disappearing
+   * into an unhandled rejection.
+   *
+   * @param error - The failure the checkpoint sink rejected with.
+   */
+  noteCheckpointFailure(error: unknown): void {
+    this.lastErrorValue = error instanceof Error ? error.message : String(error);
   }
 
   /**

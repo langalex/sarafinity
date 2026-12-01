@@ -170,6 +170,112 @@ describe('attachDocument', () => {
     attached?.dispose();
   });
 
+  it('adopts the document style table so a loaded stroke keeps its colour and width', async () => {
+    const io = new MemoryIo();
+    // The live table already holds the style the session interned at boot (the
+    // fresh-install black ink). The document's row 1 is something else, so the
+    // live id 1 must not be treated as the document's id 1.
+    const { store, styles } = scene();
+    const documentStyles = new StyleTable();
+    const blue = documentStyles.intern({
+      colorHex: '#2B6CB0',
+      opacity: 0.4,
+      widthWorld: 12,
+      blend: 'multiply',
+      preset: 'marker',
+    });
+    const seeded = new SceneStore();
+    const persisted = { ...stroke('persisted'), styleId: blue };
+    seeded.add(persisted);
+    await DocumentStore.create({
+      io,
+      documentId: 'sarafinity-default',
+      name: 'default.srfn',
+      store: seeded,
+      styles: documentStyles,
+    });
+
+    await attachDocument({ io, store, styles, now: () => 0 });
+
+    const loadedStroke = store.get(objectId('persisted'));
+    expect(loadedStroke).toBeDefined();
+    // The stroke must resolve through the *live* table the rasterizer uses to
+    // the document's row, not to the boot-time row that happens to share id 1.
+    const resolved = loadedStroke === undefined ? undefined : styles.get(loadedStroke.styleId);
+    expect(resolved?.colorHex).toBe('#2B6CB0');
+    expect(resolved?.widthWorld).toBe(12);
+    expect(resolved?.preset).toBe('marker');
+  });
+
+  it('adopts every document style, so a stroke referencing a later row is not blank', async () => {
+    const io = new MemoryIo();
+    const { store, styles } = scene();
+    const documentStyles = new StyleTable();
+    documentStyles.intern({
+      colorHex: '#1A1A1A',
+      opacity: 1,
+      widthWorld: 3,
+      blend: 'source-over',
+      preset: 'ink',
+    });
+    // The second row is the one the live table has no room for; without adopting
+    // it, `styles.get` returns undefined and the rasterizer draws nothing.
+    const red = documentStyles.intern({
+      colorHex: '#C53030',
+      opacity: 0.9,
+      widthWorld: 5,
+      blend: 'source-over',
+      preset: 'pencil',
+    });
+    const seeded = new SceneStore();
+    seeded.add({ ...stroke('first'), styleId: 1 });
+    seeded.add({ ...stroke('second'), styleId: red });
+    await DocumentStore.create({
+      io,
+      documentId: 'sarafinity-default',
+      name: 'default.srfn',
+      store: seeded,
+      styles: documentStyles,
+    });
+
+    await attachDocument({ io, store, styles, now: () => 0 });
+
+    const second = store.get(objectId('second'));
+    expect(second).toBeDefined();
+    const resolved = second === undefined ? undefined : styles.get(second.styleId);
+    expect(resolved?.colorHex).toBe('#C53030');
+    expect(resolved?.preset).toBe('pencil');
+  });
+
+  it('reuses a live row by value when the document row matches it', async () => {
+    const io = new MemoryIo();
+    // Boot interned `#1A1A1A` ink at 3 world units; the document's row 1 is the
+    // same value. Remapping must dedupe rather than add a duplicate row.
+    const { store, styles } = scene();
+    const documentStyles = new StyleTable();
+    documentStyles.intern({
+      colorHex: '#1A1A1A',
+      opacity: 1,
+      widthWorld: 3,
+      blend: 'source-over',
+      preset: 'ink',
+    });
+    const seeded = new SceneStore();
+    seeded.add(stroke('persisted'));
+    await DocumentStore.create({
+      io,
+      documentId: 'sarafinity-default',
+      name: 'default.srfn',
+      store: seeded,
+      styles: documentStyles,
+    });
+
+    await attachDocument({ io, store, styles, now: () => 0 });
+
+    expect(styles.size()).toBe(1);
+    expect(store.get(objectId('persisted'))?.styleId).toBe(DEFAULT_STYLE_ID);
+  });
+
   it('returns undefined when the worker cannot start', async () => {
     const { store, styles } = scene();
     // No `io` is supplied and the node environment has no `Worker` constructor,

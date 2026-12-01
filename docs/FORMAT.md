@@ -179,6 +179,15 @@ excluding the length prefix and the trailing checksum, so the frame is exactly
 Payload is a scene op: `u8` kind (`1` add, `2` remove), then either an object
 record or a length-prefixed id.
 
+**Style ids in a journal record are indices into the same checkpoint's manifest
+style table.** A journal `add` names a `styleId` but carries no style row —
+styles exist only in the manifest — so a record naming a row at or beyond the
+manifest's `styleCount` cannot be resolved on open. The writer must therefore
+not journal such a record until a checkpoint has rewritten the manifest with the
+row (the app does this through `src/persist/style-guard.ts`). A reader that
+meets an unresolvable id has a corrupt or non-conforming file; it must not guess
+at a row.
+
 **Torn-tail rule.** Decoding stops at the first record whose length runs past
 EOF, whose length is absurd, or whose checksum fails. That is not an error: it is
 the expected crash-recovery state. The intact prefix is returned, and its

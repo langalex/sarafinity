@@ -59,6 +59,22 @@ describe('JournalBuffer', () => {
     expect(buffer.take().bytes.byteLength).toBe(0);
   });
 
+  it('reserves sequence numbers for edits a checkpoint absorbed', () => {
+    const buffer = new JournalBuffer(4);
+    expect(buffer.reserve(2)).toBe(6);
+    expect(buffer.nextLsn()).toBe(7);
+    // Nothing was queued: the checkpoint is what made those edits durable.
+    expect(buffer.pendingCount()).toBe(0);
+    expect(buffer.isEmpty()).toBe(true);
+  });
+
+  it('rejects a reserve count that is not a non-negative integer', () => {
+    const buffer = new JournalBuffer(0);
+    expect(() => buffer.reserve(-1)).toThrow(/non-negative/);
+    expect(() => buffer.reserve(1.5)).toThrow(/non-negative/);
+    expect(buffer.nextLsn()).toBe(1);
+  });
+
   it('restores a failed snapshot under its original LSNs', () => {
     const buffer = new JournalBuffer(0);
     buffer.append({ kind: 'remove', id: objectId('x') });
