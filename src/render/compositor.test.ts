@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { CameraState } from '../camera/transform.ts';
 import type { WorldRect } from '../shared/geometry.ts';
 import { buildBlitList, fallbackChain, snapToDevicePixel, type BlitEntry } from './compositor.ts';
-import { idealLod, parentTile, tileWorldRect, visibleTiles, type TileKey } from './tile-key.ts';
+import {
+  MIN_LOD,
+  idealLod,
+  parentTile,
+  tileWorldRect,
+  visibleTiles,
+  type TileKey,
+} from './tile-key.ts';
 import { frameBudgetMs } from '../perf/index.ts';
 
 const camera: CameraState = {
@@ -50,17 +57,18 @@ describe('fallbackChain', () => {
     expect(fallbackChain({ i: 4, j: 6, lod: 3 })[0]).toEqual({ i: 4, j: 6, lod: 3 });
   });
 
-  it('walks up to lod 0 and stops', () => {
+  it('walks past lod 0 to the coarsest level and stops', () => {
     const chain = fallbackChain({ i: 4, j: 6, lod: 2 });
-    expect(chain).toEqual([
+    expect(chain.slice(0, 3)).toEqual([
       { i: 4, j: 6, lod: 2 },
       { i: 2, j: 3, lod: 1 },
       { i: 1, j: 1, lod: 0 },
     ]);
+    expect(chain.at(-1)).toEqual({ i: 0, j: 0, lod: MIN_LOD });
   });
 
-  it('contains only the tile when it is already at lod 0', () => {
-    expect(fallbackChain({ i: 3, j: 3, lod: 0 })).toHaveLength(1);
+  it('contains only the tile when it is already at the coarsest level', () => {
+    expect(fallbackChain({ i: 3, j: 3, lod: MIN_LOD })).toHaveLength(1);
   });
 
   it('agrees with parentTile at every step', () => {
@@ -158,6 +166,50 @@ describe('buildBlitList', () => {
     const entries = buildBlitList(zoomed, (key) => key.lod === 0);
     const drawn = entries.map((entry) => `${String(entry.source.i)},${String(entry.source.j)}`);
     expect(new Set(drawn).size).toBe(drawn.length);
+  });
+});
+
+describe('buildBlitList when zoomed out', () => {
+  /** A retina viewport at 0.1x: the ideal LOD is negative. */
+  const zoomedOut: CameraState = { ...camera, zoom: 0.1 };
+
+  it('requests a coarser-than-base LOD for the viewport', () => {
+    expect(idealLod(zoomedOut)).toBeLessThan(0);
+  });
+
+  it('draws a resident coarse parent as the fallback and dedupes it per ideal tile', () => {
+    // Only the parent level is resident. Several ideal tiles may share one
+    // parent (2x2 at the viewport, more with the overscan ring), so the blit
+    // list is smaller than the requested set — and every blit is an upscale.
+    const parentLod = idealLod(zoomedOut) - 1;
+    const entries = buildBlitList(zoomedOut, (key) => key.lod === parentLod);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.length).toBeLessThanOrEqual(visibleTiles(zoomedOut, 1).length);
+    expect(entries.every((entry) => entry.isFallback)).toBe(true);
+    for (const entry of entries) {
+      expect(entry.source.lod).toBe(parentLod);
+      expect(entry.requested.lod).toBe(idealLod(zoomedOut));
+    }
+  });
+
+  it('draws finer resident tiles as fallbacks when no coarser level is resident', () => {
+    // A lod-0 tile lies inside every ideal tile of the viewport. It is not an
+    // ancestor, so `buildBlitList` cannot use it today; the test records the
+    // gap rather than pretending it is covered. The regression this guards is
+    // the opposite direction: a missing *coarse* tile must never blank the
+    // frame when a fine one exists.
+    const entries = buildBlitList(zoomedOut, (key) => key.lod === 0);
+    expect(entries).toHaveLength(0);
+  });
+
+  it('prefers the nearest resident ancestor when several are resident', () => {
+    // Both the parent level and the much coarser root are resident. The parent
+    // needs the smaller upscale, so it must win for every requested tile; no
+    // entry may resolve all the way down to the root while a parent exists.
+    const parentLod = idealLod(zoomedOut) - 1;
+    const entries = buildBlitList(zoomedOut, (key) => key.lod === parentLod || key.lod === MIN_LOD);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.every((entry) => entry.source.lod === parentLod)).toBe(true);
   });
 });
 

@@ -54,11 +54,13 @@ export function snapToDevicePixel(cssPx: number, dpr: number): number {
 /**
  * Builds the fallback candidates for a tile, finest first.
  *
- * The last element is always the lod-0 ancestor (when `lod > 0`), so any resident
- * tile at all yields a drawable fallback.
+ * The last element is always the coarsest ancestor, so any resident tile at all
+ * yields a drawable fallback. Every level is coarser than the requested one, so
+ * the compositor only ever *upscales*, which is what the assembler's own
+ * ancestor chain promises.
  *
  * @param key - The tile to satisfy.
- * @returns `[key, parent, grandparent, …, root]`.
+ * @returns `[key, parent, grandparent, …, root]`, the root at `MIN_LOD`.
  */
 export function fallbackChain(key: TileKey): TileKey[] {
   const chain: TileKey[] = [key];

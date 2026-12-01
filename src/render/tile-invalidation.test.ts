@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test';
 import type { WorldRect } from '../shared/index.ts';
-import { ancestorsOf, tilesInvalidatedBy, tileSpanWorld, type TileKey } from './tile-key.ts';
+import {
+  MIN_LOD,
+  ancestorsOf,
+  tilesInvalidatedBy,
+  tileSpanWorld,
+  type TileKey,
+} from './tile-key.ts';
 
 function rect(
   minXWorld: number,
@@ -63,8 +69,15 @@ describe('tilesInvalidatedBy', () => {
     expect(tilesInvalidatedBy(empty, 0)).toEqual([]);
   });
 
+  it('accepts a coarser-than-base LOD, which zoom-out edits use', () => {
+    // At lod -1 the span is 1024 world units, so a small edit is one tile.
+    const tiles = tilesInvalidatedBy(rect(10, 10, 20, 20), -1);
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0]).toEqual({ i: 0, j: 0, lod: -1 });
+  });
+
   it('rejects an unusable LOD instead of producing aliased keys', () => {
-    expect(() => tilesInvalidatedBy(rect(0, 0, 1, 1), -1)).toThrow(RangeError);
+    expect(() => tilesInvalidatedBy(rect(0, 0, 1, 1), MIN_LOD - 1)).toThrow(RangeError);
     expect(() => tilesInvalidatedBy(rect(0, 0, 1, 1), 1.5)).toThrow(RangeError);
   });
 
@@ -74,18 +87,31 @@ describe('tilesInvalidatedBy', () => {
 });
 
 describe('ancestorsOf', () => {
-  it('walks from the tile up to the lod-0 root, coarsest last', () => {
+  it('walks from the tile past lod 0 to the coarsest root, coarsest last', () => {
     // Every cached ancestor of an edited tile shows stale content, so all of
-    // them must be reconsidered, not just the ideal-LOD tile.
-    expect(ancestorsOf(tile(4, 6, 2))).toEqual([tile(4, 6, 2), tile(2, 3, 1), tile(1, 1, 0)]);
+    // them must be reconsidered, not just the ideal-LOD tile. The chain now
+    // continues below lod 0, because coarse tiles can be resident too.
+    const chain = ancestorsOf(tile(4, 6, 2));
+    expect(chain.slice(0, 3)).toEqual([tile(4, 6, 2), tile(2, 3, 1), tile(1, 1, 0)]);
+    expect(chain.at(-1)).toEqual(tile(0, 0, MIN_LOD));
+    expect(chain).toHaveLength(2 - MIN_LOD + 1);
   });
 
-  it('returns just the tile at lod 0', () => {
-    expect(ancestorsOf(tile(3, 5, 0))).toEqual([tile(3, 5, 0)]);
+  it('returns the tile and every coarser level when starting at lod 0', () => {
+    const chain = ancestorsOf(tile(3, 5, 0));
+    expect(chain[0]).toEqual(tile(3, 5, 0));
+    expect(chain.at(-1)).toEqual(tile(0, 0, MIN_LOD));
   });
 
   it('never mixes negative descendants into the chain', () => {
     // Math.floor, not truncation: tile -1 halves to -1, not 0.
-    expect(ancestorsOf(tile(-1, -1, 1))).toEqual([tile(-1, -1, 1), tile(-1, -1, 0)]);
+    const chain = ancestorsOf(tile(-1, -1, 1));
+    expect(chain.slice(0, 2)).toEqual([tile(-1, -1, 1), tile(-1, -1, 0)]);
+    // Floor(-1/2) = -1, so every coarser level stays in the -1,-1 quadrant.
+    expect(chain.every((entry) => entry.i <= 0 && entry.j <= 0)).toBe(true);
+  });
+
+  it('returns just the tile at the coarsest LOD', () => {
+    expect(ancestorsOf(tile(0, 0, MIN_LOD))).toEqual([tile(0, 0, MIN_LOD)]);
   });
 });

@@ -20,7 +20,7 @@
  * the plan rather than silently assumed.
  */
 
-import { tilesInvalidatedBy, type TileKey } from '../render/index.ts';
+import { MIN_LOD, tilesInvalidatedBy, type TileKey } from '../render/index.ts';
 import type { WorldRect } from '../shared/index.ts';
 
 /** The one method draining the queue needs from a rasterizer. */
@@ -34,12 +34,30 @@ export class DirtyTileQueue {
   private readonly order: TileKey[] = [];
   /** Receives drained bitmaps, so this class owns no storage. */
   private readonly sink: (tile: TileKey, bitmap: unknown) => void;
+  /**
+   * Notified for every rect invalidation, so the cache can drop finer tiles of
+   * the same region.
+   *
+   * A rect invalidated at one LOD is also stale at every *finer* level: those
+   * tiles were rasterized from pre-edit content. With the pyramid clamped at
+   * lod 0 that could only happen at the finest level; now that it extends below
+   * lod 0, an edit made while zoomed out leaves resident lod-0 tiles behind, and
+   * the pan fill's `has` check would keep showing them after zooming back in.
+   */
+  private readonly onInvalidate: ((rect: WorldRect, lod: number) => void) | undefined;
 
   /**
    * @param sink - Consumes each rasterized tile, typically the tile cache.
+   * @param onInvalidate - Called with the rect and LOD of every `pushRect`, so
+   *   the owner can drop stale finer tiles. Optional so a test can queue without
+   *   a cache.
    */
-  constructor(sink: (tile: TileKey, bitmap: unknown) => void) {
+  constructor(
+    sink: (tile: TileKey, bitmap: unknown) => void,
+    onInvalidate?: (rect: WorldRect, lod: number) => void,
+  ) {
     this.sink = sink;
+    this.onInvalidate = onInvalidate;
   }
 
   /**
@@ -68,7 +86,7 @@ export class DirtyTileQueue {
   }
 
   /**
-   * Queues the tiles a dirty rect covers at one LOD.
+   * Queues the tiles a dirty rect covers at one LOD and drops stale fine tiles.
    *
    * An empty or sentinel rect (the dirty rect of a no-op undo) covers no tile
    * and is skipped rather than throwing: the caller has no way to distinguish it
@@ -82,6 +100,7 @@ export class DirtyTileQueue {
       return;
     }
     this.pushAll(tilesInvalidatedBy(rect, lod));
+    this.onInvalidate?.(rect, lod);
   }
 
   /**
@@ -89,16 +108,17 @@ export class DirtyTileQueue {
    *
    * The compositor falls back to a cached ancestor while the ideal tile is
    * missing, so a stale ancestor is visible content, not merely a wasted cache
-   * entry.
+   * entry. Every coarser level down to `MIN_LOD` is queued — including levels
+   * below lod 0, because the pyramid extends downward (ADR 0011).
    *
    * @param rect - The dirty world rect.
-   * @param lod - The ideal LOD; every coarser level below it is queued.
+   * @param lod - The ideal LOD; every coarser level down to `MIN_LOD` is queued.
    */
   pushAncestors(rect: WorldRect, lod: number): void {
     if (!isFiniteRect(rect)) {
       return;
     }
-    for (let level = 0; level < lod; level += 1) {
+    for (let level = MIN_LOD; level < lod; level += 1) {
       this.pushAll(tilesInvalidatedBy(rect, level));
     }
   }

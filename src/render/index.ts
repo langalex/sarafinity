@@ -8,6 +8,7 @@
 
 export {
   MAX_LOD,
+  MIN_LOD,
   TILE_SIZE_PX,
   ancestorsOf,
   clampTileIndex,

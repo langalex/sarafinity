@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import type { TileKey } from '../render/index.ts';
+import { MIN_LOD, type TileKey } from '../render/index.ts';
 import { DirtyTileQueue } from './dirty-tile-queue.ts';
 
 function tile(i: number, j: number, lod: number): TileKey {
@@ -95,17 +95,46 @@ describe('DirtyTileQueue rect expansion', () => {
     expect(queue.size()).toBe(0);
   });
 
-  it('queues coarser ancestors so a fallback composite is not stale', () => {
+  it('queues coarser ancestors down to the coarsest level, so a fallback is not stale', () => {
     const queue = new DirtyTileQueue(() => undefined);
-    // A stroke inside one lod-2 tile: one tile at each of lod 0, 1, 2 → 3 total.
+    // One tile at the ideal LOD plus one at every coarser level, including the
+    // negative levels the pyramid now holds (MIN_LOD … lod 2 inclusive).
     queue.pushRect({ minXWorld: 10, minYWorld: 10, maxXWorld: 20, maxYWorld: 20 }, 2);
     queue.pushAncestors({ minXWorld: 10, minYWorld: 10, maxXWorld: 20, maxYWorld: 20 }, 2);
-    expect(queue.size()).toBe(3);
+    expect(queue.size()).toBe(2 - MIN_LOD + 1);
   });
 
-  it('queues no ancestors at lod 0', () => {
+  it('queues every coarser level below lod 0 as well', () => {
     const queue = new DirtyTileQueue(() => undefined);
     queue.pushAncestors({ minXWorld: 10, minYWorld: 10, maxXWorld: 20, maxYWorld: 20 }, 0);
-    expect(queue.size()).toBe(0);
+    // Every level strictly coarser than lod 0: MIN_LOD … -1.
+    expect(queue.size()).toBe(-MIN_LOD);
+  });
+});
+
+describe('DirtyTileQueue invalidation notification', () => {
+  it('reports the rect and LOD of each pushRect so stale finer tiles can be dropped', () => {
+    const calls: { rect: { minXWorld: number }; lod: number }[] = [];
+    const queue = new DirtyTileQueue(
+      () => undefined,
+      (rect, lod) => {
+        calls.push({ rect: { minXWorld: rect.minXWorld }, lod });
+      },
+    );
+    const rect = { minXWorld: 5, minYWorld: 6, maxXWorld: 7, maxYWorld: 8 };
+    queue.pushRect(rect, -2);
+    expect(calls).toEqual([{ rect: { minXWorld: 5 }, lod: -2 }]);
+  });
+
+  it('does not report an empty or non-finite rect, which invalidates nothing', () => {
+    const lods: number[] = [];
+    const queue = new DirtyTileQueue(
+      () => undefined,
+      (_rect, lod) => {
+        lods.push(lod);
+      },
+    );
+    queue.pushRect({ minXWorld: Number.NaN, minYWorld: 0, maxXWorld: 1, maxYWorld: 1 }, 0);
+    expect(lods).toEqual([]);
   });
 });

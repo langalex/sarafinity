@@ -37,6 +37,7 @@ import {
 import {
   createRasterSurface,
   createSceneRasterizer,
+  tileWorldRect,
   visibleTiles,
   type FrameScheduler,
   type TileCache,
@@ -138,6 +139,12 @@ function createSession(options: {
     },
     toWorld: createToWorld(() => state.camera),
     onTile: cacheTileInto(cache),
+    // An edit at a coarse LOD makes every resident finer tile of its region
+    // stale; drop them so a later zoom-in rebuilds them from the scene instead
+    // of compositing pre-edit ink (ADR 0011).
+    onInvalidate: (rect, lod) => {
+      cache.dropFinerThan(rect, lod);
+    },
     settings,
   });
 }
@@ -361,11 +368,5 @@ interface DrawingTileFillerDeps {
 
 /** The world rect a tile covers, for the scene query. */
 function tileWorldRectOf(tile: TileKey): WorldRect {
-  const span = 512 / 2 ** tile.lod;
-  return {
-    minXWorld: tile.i * span,
-    minYWorld: tile.j * span,
-    maxXWorld: (tile.i + 1) * span,
-    maxYWorld: (tile.j + 1) * span,
-  };
+  return tileWorldRect(tile);
 }
