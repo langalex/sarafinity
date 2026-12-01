@@ -166,7 +166,10 @@ describe('TileCache', () => {
     const outside = fakeBitmap();
     cache.set(tile({ i: 0, j: 0, lod: 0 }), fine);
     cache.set(tile({ i: 9, j: 9, lod: 0 }), outside);
-    const dropped = cache.dropFinerThan({ minXWorld: 260, minYWorld: 260, maxXWorld: 300, maxYWorld: 300 }, -1);
+    const dropped = cache.dropFinerThan(
+      { minXWorld: 260, minYWorld: 260, maxXWorld: 300, maxYWorld: 300 },
+      -1,
+    );
     expect(dropped).toEqual([{ i: 0, j: 0, lod: 0 }]);
     expect(fine.closed).toBe(true);
     expect(outside.closed).toBe(false);
@@ -179,7 +182,10 @@ describe('TileCache', () => {
     const coarser = fakeBitmap();
     cache.set(tile({ i: 0, j: 0, lod: -2 }), same);
     cache.set(tile({ i: 0, j: 0, lod: -3 }), coarser);
-    const dropped = cache.dropFinerThan({ minXWorld: 0, minYWorld: 0, maxXWorld: 10, maxYWorld: 10 }, -2);
+    const dropped = cache.dropFinerThan(
+      { minXWorld: 0, minYWorld: 0, maxXWorld: 10, maxYWorld: 10 },
+      -2,
+    );
     expect(dropped).toEqual([]);
     expect(same.closed).toBe(false);
     expect(coarser.closed).toBe(false);

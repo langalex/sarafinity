@@ -568,15 +568,6 @@ function selectTool(deps: ToolSelectionDeps, tool: ToolKind): void {
   requestFrame();
 }
 
-/** A deterministic id factory: sortable and stable, no clock (AGENTS.md §6). */
-function createIdFactory(): () => ObjectId {
-  let next = 0;
-  return () => {
-    next += 1;
-    return objectId(`stroke-${String(next).padStart(8, '0')}`);
-  };
-}
-
 /**
  * The world rect a tile covers.
  *

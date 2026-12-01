@@ -77,7 +77,9 @@ describe('encodeTileKey / decodeTileKey', () => {
   it('keeps every coarser-than-base key non-negative and safely integral', () => {
     for (let lod = MIN_LOD; lod <= 0; lod += 1) {
       const key = encodeTileKey(-7, 11, lod);
-      expect(key, `lod ${String(lod)} must not produce a negative Map key`).toBeGreaterThanOrEqual(0);
+      expect(key, `lod ${String(lod)} must not produce a negative Map key`).toBeGreaterThanOrEqual(
+        0,
+      );
       expect(Number.isSafeInteger(key)).toBe(true);
     }
   });
@@ -198,7 +200,9 @@ describe('idealLod', () => {
       expect(lod, `lod must not go below MIN_LOD at zoom ${String(zoom)}`).toBeGreaterThanOrEqual(
         MIN_LOD,
       );
-      expect(lod, `lod must not exceed MAX_LOD at zoom ${String(zoom)}`).toBeLessThanOrEqual(MAX_LOD);
+      expect(lod, `lod must not exceed MAX_LOD at zoom ${String(zoom)}`).toBeLessThanOrEqual(
+        MAX_LOD,
+      );
     }
   });
 });
