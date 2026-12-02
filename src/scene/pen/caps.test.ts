@@ -14,6 +14,46 @@ function span(polygon: readonly number[], axis: 0 | 1): { min: number; max: numb
   return { min, max };
 }
 
+/** A point or pair of coordinates on a flat `[x0, y0, …]` array. */
+interface Vec2 {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Counts outline vertices closer to the centreline than the stroke's half-width.
+ *
+ * A correctly built outline's every vertex lies at least `halfWidth` from the
+ * centreline segment; a cap that bulges inward drops below it. Only the
+ * straight segment from the origin is tested, so the distance is a single
+ * point-to-segment computation with no mitre ambiguity.
+ */
+function countInsideStroke(outline: readonly number[], end: Vec2, halfWidth: number): number {
+  let count = 0;
+  for (let index = 0; index < outline.length; index += 2) {
+    const point = { x: outline[index] ?? 0, y: outline[index + 1] ?? 0 };
+    if (distanceToSegment(point, { x: 0, y: 0 }, end) < halfWidth - 1e-6) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Euclidean distance from a point to the segment `from → to`. */
+function distanceToSegment(point: Vec2, from: Vec2, to: Vec2): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / lengthSquared),
+        );
+  return Math.hypot(point.x - (from.x + t * dx), point.y - (from.y + t * dy));
+}
+
 describe('cap styles (plan §7.1 "close the caps with round or flat joins", M2-6)', () => {
   /** A straight horizontal line from (0,0) to (100,0) at width 8. */
   const line = [0, 0, 100, 0];
@@ -68,6 +108,60 @@ describe('cap styles (plan §7.1 "close the caps with round or flat joins", M2-6
     const fromDocument: unknown = 'square';
     expect(isCapStyle(fromDocument)).toBe(false);
     expect(isCapStyle('flat')).toBe(true);
+  });
+
+  it('bulges every round cap away from the stroke, at every direction and width', () => {
+    // Regression: the cap fan used to normalise its sweep toward the *positive*
+    // half-turn, but the rim points are a semicircle apart and floating point
+    // puts that half-turn on either side of π. When it landed a hair past π the
+    // fan swept the wrong way and the cap bulged into the stroke. At large
+    // widths that reads as a blob at one end instead of a rounded tip — often
+    // described as the end of the stroke looking flipped or rotated.
+    //
+    // A cap vertex must never sit closer to the centreline than half the width.
+    // Sweeping the direction in one-degree steps covers the whole unit circle,
+    // and three widths cover the shallow-angle case where the rim points are
+    // far enough from π for the error to surface only at a large radius.
+    const inward: string[] = [];
+    for (const widthWorld of [8, 40, 200]) {
+      const half = widthWorld / 2;
+      for (let degrees = 0; degrees < 360; degrees += 1) {
+        const angle = (degrees * Math.PI) / 180;
+        const endX = Math.cos(angle) * 200;
+        const endY = Math.sin(angle) * 200;
+        const outline = buildOutline({ points: [0, 0, endX, endY], widthWorld });
+        const offenders = countInsideStroke(outline, { x: endX, y: endY }, half);
+        if (offenders > 0) {
+          inward.push(`${String(degrees)}° w${String(widthWorld)}: ${String(offenders)} vertices`);
+        }
+      }
+    }
+    expect(inward, `caps bulging into the stroke: ${inward.slice(0, 8).join('; ')}`).toEqual([]);
+  });
+
+  it('points the end cap along the stroke, not back over it', () => {
+    // The shallow diagonal is the case the bug surfaced on: the rim points are
+    // a half-turn apart, so their angle delta lands on π where its sign is a
+    // coin flip. Here the flip put the whole fan behind the endpoint, which at
+    // this width visibly cuts the end of the stroke off.
+    const degrees = 14;
+    const angle = (degrees * Math.PI) / 180;
+    const endX = Math.cos(angle) * 200;
+    const endY = Math.sin(angle) * 200;
+    const widthWorld = 40;
+    const outline = buildOutline({ points: [0, 0, endX, endY], widthWorld });
+
+    // The farthest vertex along the direction of travel is the cap's apex; it
+    // must sit half a width past the endpoint. Projecting rather than indexing
+    // a fan vertex keeps the test about the behavior if the fan's segment count
+    // changes.
+    let apexProjection = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < outline.length; index += 2) {
+      const projection =
+        (outline[index] ?? 0) * Math.cos(angle) + (outline[index + 1] ?? 0) * Math.sin(angle);
+      apexProjection = Math.max(apexProjection, projection);
+    }
+    expect(apexProjection).toBeCloseTo(200 + widthWorld / 2, 6);
   });
 
   it('never produces a non-finite coordinate for any cap and any finite path', () => {
