@@ -7,8 +7,11 @@
  * per-frame allocation and layout cost (AGENTS.md §10).
  *
  * This is a debug affordance, not product chrome — it is hidden unless the URL
- * asks for it (`?hud=1`) or the user toggles it.
+ * asks for it (`?hud=1`) or the user triple-taps the canvas (see
+ * `attachHudTripleTap`).
  */
+
+import { TripleTapDetector, type TapPhase } from './triple-tap.ts';
 
 export interface HudState {
   readonly refreshHz: number | undefined;
@@ -118,4 +121,50 @@ export class PerfHud {
   dispose(): void {
     this.element.remove();
   }
+}
+
+/**
+ * Opens and closes the HUD with a triple-tap on `target`.
+ *
+ * The touch path for an iPad with no keyboard: once the app is installed the
+ * `?hud=1` URL is unreachable, so this is the only way to reveal the readout on
+ * device. The taps themselves commit no ink (a tap is not a stroke), so the
+ * gesture is safe to make on the canvas.
+ *
+ * `requestFrame` is required because the loop idles (plan §4.2 invariant 9) and
+ * `PerfHud.update` writes nothing while hidden: a toggle during idle would leave
+ * an empty element until something else woke the loop.
+ *
+ * @param target - Element that receives the taps, usually the canvas container.
+ * @param hud - The HUD to toggle.
+ * @param requestFrame - Wakes the frame loop after a toggle.
+ * @returns A disposer that removes both listeners.
+ */
+export function attachHudTripleTap(
+  target: HTMLElement,
+  hud: PerfHud,
+  requestFrame: () => void,
+): () => void {
+  const detector = new TripleTapDetector();
+  const onPointer =
+    (phase: TapPhase) =>
+    (event: PointerEvent): void => {
+      const fired = detector.apply(
+        { xPx: event.offsetX, yPx: event.offsetY, timestampMs: event.timeStamp },
+        phase,
+      );
+      if (!fired) {
+        return;
+      }
+      hud.toggle();
+      requestFrame();
+    };
+  const down = onPointer('down');
+  const up = onPointer('up');
+  target.addEventListener('pointerdown', down);
+  target.addEventListener('pointerup', up);
+  return () => {
+    target.removeEventListener('pointerdown', down);
+    target.removeEventListener('pointerup', up);
+  };
 }

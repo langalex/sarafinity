@@ -319,8 +319,16 @@ camera; `attach.ts` wires listeners.
 
 `refresh-rate.ts` measures the display cadence rather than hard-coding 16.6 ms:
 the median positive delta is snapped to a canonical rate within 10% tolerance.
-`hud.ts` renders a throttled readout. `synthetic-document.ts` generates the bench
-document deterministically from a seed.
+`hud.ts` renders a throttled readout. `triple-tap.ts` is the pure detector behind
+the HUD's touch toggle: three taps within a window, each within a slop radius of
+the sequence's first, counted from `event.timeStamp` so it is deterministic.
+`synthetic-document.ts` generates the bench document deterministically from a
+seed.
+
+The HUD is hidden unless `?hud=1` or the user triple-taps the canvas;
+`attachHudTripleTap` in `hud.ts` is the DOM adapter, wired in `main.ts` so both
+app variants get it. The toggle calls `scheduler.requestFrame`, because the loop
+idles and a hidden HUD writes nothing.
 
 The generator deliberately spreads geometry over a configurable area. The M0-2
 spike confined every stroke to a single 512-unit square, so it measured one
