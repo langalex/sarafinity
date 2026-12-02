@@ -677,7 +677,7 @@ You cannot “always hit 60fps” without knowing where frames go. Build the ins
 
 ### 10.1 Instrumentation (M0)
 
-- **Frame stats:** rolling 120-frame buffer of frame times; p50/p95/max; dropped-frame counter. Display in a dev HUD (toggle with a triple-tap or `?perf=1`).
+- **Frame stats:** rolling 120-frame buffer of frame times; p50/p95/max; dropped-frame counter. Display in a dev HUD (toggle with a triple-tap on the canvas or `?hud=1`).
 - **Phase timers:** `performance.mark/measure` around input processing, camera, tile raster, composite, overlay, UI updates. Aggregate per second, log on demand; export as JSON.
 - **Tile stats:** resident tiles, bytes, hit/miss, queue depth, average raster time per tile, evictions.
 - **Long-task observer** for >50 ms main-thread tasks with attribution.

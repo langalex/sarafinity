@@ -18,7 +18,7 @@
 import type { CameraState } from '../camera/index.ts';
 import type { WorldRect } from '../shared/index.ts';
 import { attachInput, type InputHandle } from '../input/index.ts';
-import { PerfHud } from '../perf/hud.ts';
+import { PerfHud, attachHudTripleTap } from '../perf/hud.ts';
 import { generateSyntheticDocument } from '../perf/synthetic-document.ts';
 import {
   DebugTileRenderer,
@@ -95,8 +95,15 @@ export function boot(): () => void {
     throw new Error('bootstrap: 2d context unavailable');
   }
   const app = createApp(shell, sceneCtx, new URLSearchParams(location.search));
+  // The touch path to the HUD for an installed iPad, where `?hud=1` is
+  // unreachable (plan §10.1). Attached here, not in the app variants, because
+  // it toggles chrome both variants already share.
+  const detachHudToggle = attachHudTripleTap(shell.container, app.hud, () => {
+    app.scheduler.requestFrame();
+  });
   app.scheduler.requestFrame();
   return () => {
+    detachHudToggle();
     app.input.dispose();
     app.detachUi();
     app.detachResize();
