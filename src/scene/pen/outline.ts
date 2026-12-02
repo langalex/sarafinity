@@ -316,9 +316,25 @@ function unitPerpendicular(from: Vec, to: Vec): Vec | undefined {
 /**
  * Appends a round cap approximating the semicircle from `from` to `to`.
  *
- * The cap is a fan around the midpoint of the two rim points, which is the last
- * centreline point. Six segments keep a triangular silhouette at high zoom from
- * appearing on a wide stroke without adding meaningfully to the vertex count.
+ * `from` and `to` are the two rim points at one end, and they are always
+ * antipodal about the centreline endpoint: both rims are offset by the same
+ * half-width along the same normal, so `from − centre = −(to − centre)`. The cap
+ * is therefore exactly a half-turn, and which half is not a choice to infer:
+ * walking the left rim forward and the right rim backward makes the polygon
+ * counter-clockwise, so its boundary must also turn counter-clockwise across the
+ * cap. That arc leaves the rim along `rotate(normal, +90°)`, which is the
+ * **forward** tangent at the end cap and the **backward** tangent at the start
+ * cap — i.e. it always bulges away from the stroke.
+ *
+ * Sweeping a constant `+π` is what makes that deterministic. Deriving the
+ * direction from `endAngle − startAngle` looks equivalent, but the two angles
+ * are a half-turn apart and floating point puts their difference on either side
+ * of `±π`; reading its sign picked the inward half for roughly one stroke
+ * direction in seven. At a large diameter that reads as the end of the stroke
+ * having been flipped or rotated, and it is invisible at small ones.
+ *
+ * Six segments keep a triangular silhouette at high zoom from appearing on a
+ * wide stroke without adding meaningfully to the vertex count.
  */
 function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined): void {
   if (from === undefined || to === undefined) {
@@ -331,43 +347,8 @@ function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined
     return;
   }
   const startAngle = Math.atan2(from.y - centerY, from.x - centerX);
-  const endAngle = Math.atan2(to.y - centerY, to.x - centerX);
-  // The rim points are a semicircle apart, so which way round the fan goes is a
-  // 50/50 choice that floating point must not make. Going the "short way" is
-  // ambiguous at exactly π and, in practice, picked the wrong half at the start
-  // cap: the stroke's begin cap bulged *into* the stroke and its end cap bulged
-  // out, an asymmetry invisible on a long stroke and obvious on a short one.
-  //
-  // A cap must bulge **away from the stroke**. Walking the left rim forward and
-  // the right rim backward means the polygon's own winding decides it, and the
-  // bulge is always the positive rotation from `from` to `to` in a
-  // counter-clockwise outline — i.e. the fan follows `+sweep`, not `|sweep|`.
-  const sweep = normaliseSweep(endAngle - startAngle);
   for (let step = 1; step < CAP_SEGMENTS; step += 1) {
-    const angle = startAngle + (sweep * step) / CAP_SEGMENTS;
+    const angle = startAngle + (Math.PI * step) / CAP_SEGMENTS;
     polygon.push(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius);
   }
-}
-
-/**
- * Normalises an angle delta to the half-turn that is not a fold-back.
- *
- * A cap spans exactly π of arc. Floating point can hand back `+π`, `−π`, or
- * `π ± ε` for the same geometric configuration, and the two signs are visibly
- * different caps. Mapping to `[-π, π)` and then *preferring the positive*
- * half-turn makes the choice deterministic: the fan always sweeps counter-clockwise
- * from the first rim point, which is the half that protrudes past the stroke's
- * end.
- *
- * @param delta - `endAngle − startAngle`, in radians.
- * @returns A sweep in `(0, π]` for a cap, or the nearest non-zero equivalent.
- */
-function normaliseSweep(delta: number): number {
-  let sweep = delta % (Math.PI * 2);
-  if (sweep <= 0) {
-    sweep += Math.PI * 2;
-  }
-  // A cap is at most a half turn; anything beyond means the rim points were
-  // ordered the other way and the supplement is the cap.
-  return sweep > Math.PI ? sweep - Math.PI * 2 : sweep;
 }

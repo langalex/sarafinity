@@ -129,7 +129,7 @@ raster and composite never read the live zoom to scale a committed stroke, which
 is what keeps tiles world-aligned and a stroke identical after pan, zoom, and
 reload.
 
-Two order/shape rules with a real bug behind them:
+Three order/shape rules with a real bug behind them:
 
 - **Smooth before resample.** Resampling first collapses a corner to a single
   vertex among collinear neighbours, and a spline through collinear points is a
@@ -138,6 +138,15 @@ Two order/shape rules with a real bug behind them:
 - **Pressure shares the position's parameterisation.** Smoothing the channels
   independently yields different vertex counts and misaligns the taper from the
   shape.
+- **A round cap always sweeps a half-turn counter-clockwise.** The two rim
+  points at an end are exactly antipodal, so the fan's direction is fixed by the
+  polygon's winding and must not be inferred from the angle between them.
+  Deriving it from `endAngle − startAngle` looks equivalent, but that delta is
+  `±π` up to floating point; reading its sign picked the inward half for about
+  one stroke direction in seven, which at a large diameter reads as the end of
+  the stroke flipped or rotated. The cap now sweeps a constant `+π` from the
+  first rim point, and `caps.test.ts` checks every direction at three widths
+  that no cap vertex lands inside the stroke's half-width.
 
 The rasterizer builds a per-tile draw plan (paint order, style-run batching,
 cull) and fills every stroke with one `fill('nonzero')` at tile-local
