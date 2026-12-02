@@ -214,6 +214,28 @@ test('size and opacity are named controls that change the next stroke', async ({
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
+test('the settings bar keeps its height when the size readout is fractional', async ({ page }) => {
+  await page.goto('/');
+  const bar = page.getByRole('group', { name: 'Tool settings' });
+  const size = page.getByRole('slider', { name: 'Size' });
+
+  // "10.5 px" is the widest readout the control can show: four glyphs plus the
+  // unit. It must stay on one line instead of wrapping at the space, which would
+  // add a text line and make the whole bar jump in height (M2-14 regression).
+  await size.fill('2');
+  const resting = await bar.boundingBox();
+  expect(resting).not.toBeNull();
+
+  await size.fill('10.5');
+  await expect(bar.locator('.tool-settings-value').first()).toHaveText('10.5 px');
+  const fractional = await bar.boundingBox();
+  expect(fractional).not.toBeNull();
+  if (resting === null || fractional === null) {
+    return;
+  }
+  expect(fractional.height).toBe(resting.height);
+});
+
 test('tool settings persist per tool across a reload', async ({ page }) => {
   await page.goto('/');
   const tray = page.getByRole('toolbar', { name: 'Colour palette' });
