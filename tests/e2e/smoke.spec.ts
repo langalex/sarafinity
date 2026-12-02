@@ -54,6 +54,72 @@ test('logs no console errors during boot', async ({ page }) => {
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
+test('a triple-tap on the canvas toggles the HUD', async ({ page }) => {
+  await page.goto('/');
+  const hud = page.locator('.perf-hud');
+  await expect(hud).toBeHidden();
+
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    return;
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  // Three quick taps at one spot, as a finger would land them on an iPad with
+  // no keyboard and no reachable URL parameter (plan §10.1).
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  await expect(hud).toBeVisible();
+
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  await expect(hud).toBeHidden();
+});
+
+test('a triple-tap leaves no ink behind', async ({ page }) => {
+  await page.goto('/');
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    return;
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  // The HUD is open, so the canvas beneath it must still be the empty page: a
+  // tap commits nothing (tools/pen-tool.ts), and the triple tap must not change
+  // that by turning the taps into strokes.
+  const centreIsBackground = await page.evaluate(
+    ([tapX, tapY]) => {
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-layer="scene"]');
+      if (canvas === null) {
+        return false;
+      }
+      const ctx = canvas.getContext('2d');
+      if (ctx === null) {
+        return false;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio;
+      const pixel = ctx.getImageData(
+        Math.round((tapX - rect.left) * dpr),
+        Math.round((tapY - rect.top) * dpr),
+        1,
+        1,
+      ).data;
+      // The canvas background is a light paper tone; ink is dark.
+      return pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200;
+    },
+    [x, y],
+  );
+  expect(centreIsBackground).toBe(true);
+});
+
 test('the HUD is hidden by default and appears with ?hud=1', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.perf-hud')).toBeHidden();

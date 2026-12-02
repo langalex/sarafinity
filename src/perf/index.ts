@@ -6,3 +6,4 @@
  */
 
 export { detectRefreshRate, frameBudgetMs, type RefreshRateSample } from './refresh-rate.ts';
+export { TripleTapDetector, type TapPhase, type TapSample } from './triple-tap.ts';
