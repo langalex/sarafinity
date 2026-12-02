@@ -19,6 +19,7 @@ import { idealLod, type TileKey } from '../render/index.ts';
 import type { CameraState } from '../camera/index.ts';
 import type { ToolInputRouter } from '../input/index.ts';
 import type { SceneStore, UndoStack } from '../scene/index.ts';
+import type { WorldRect } from '../shared/index.ts';
 import type { DirtyTileQueue } from './dirty-tile-queue.ts';
 
 /** What an undo or redo needs to invalidate what it changed. */
@@ -27,6 +28,15 @@ export interface UndoInvalidationDeps {
   readonly store: SceneStore;
   readonly queue: DirtyTileQueue;
   readonly camera: CameraState;
+  /**
+   * Empties the tile cache, for a history entry whose union rect is unusable.
+   *
+   * A bulk entry (a whole-drawing clear) covers an unbounded region; its union
+   * rect would enumerate millions of tiles, so the cache is flushed instead and
+   * the frame body re-rasterizes what is visible (ADR 0011). Absent for a
+   * caller that never records a bulk entry.
+   */
+  readonly invalidateAllTiles?: () => void;
 }
 
 /**
@@ -36,17 +46,18 @@ export interface UndoInvalidationDeps {
  * @returns True when an edit was reversed; false when there was none.
  */
 export function undoEdit(deps: UndoInvalidationDeps): boolean {
-  const { undo, store, queue, camera } = deps;
+  const { undo, store } = deps;
   // Discard the rect accumulated by earlier edits first. The store unions every
   // edit's bbox into one rect that a *frame* consumes; when no frame has run
   // between two undos, that rect still holds the previous edit's bbox, and
   // reading after the undo would invalidate the wrong tiles.
   store.takeDirty();
+  const opCount = undo.undoOpCount();
   if (!undo.undo(store)) {
     return false;
   }
   // Read the rect the undo itself produced, which is what changed on screen.
-  queue.pushRect(store.takeDirty(), idealLod(camera));
+  invalidateEntry(deps, opCount, store.takeDirty());
   return true;
 }
 
@@ -57,13 +68,37 @@ export function undoEdit(deps: UndoInvalidationDeps): boolean {
  * @returns True when an edit was re-applied; false when there was none.
  */
 export function redoEdit(deps: UndoInvalidationDeps): boolean {
-  const { undo, store, queue, camera } = deps;
+  const { undo, store } = deps;
   store.takeDirty();
+  const opCount = undo.redoOpCount();
   if (!undo.redo(store)) {
     return false;
   }
-  queue.pushRect(store.takeDirty(), idealLod(camera));
+  invalidateEntry(deps, opCount, store.takeDirty());
   return true;
+}
+
+/**
+ * Invalidates the tiles a history entry changed.
+ *
+ * A single-op entry is an ordinary stroke edit and keeps ADR 0004's rule: the
+ * ideal LOD plus its cached ancestors. A group entry has no usable union rect —
+ * a whole-drawing clear spans the world bound — so the cache is flushed and the
+ * visible tiles are re-rasterized from the scene. `invalidateAllTiles` is
+ * optional so a caller (a unit test, a future headless use) that never records a
+ * bulk entry does not have to supply one; if a group somehow reaches one, the
+ * rect path is the fallback and remains correct, just potentially wide.
+ */
+function invalidateEntry(deps: UndoInvalidationDeps, opCount: number, dirtyWorld: WorldRect): void {
+  const { queue, camera } = deps;
+  if (opCount > 1 && deps.invalidateAllTiles !== undefined) {
+    // Same reasoning as `eraseAll`: the queued rects predate a cache flush.
+    queue.clear();
+    deps.invalidateAllTiles();
+    return;
+  }
+  const lod = idealLod(camera);
+  queue.pushRect(dirtyWorld, lod);
 }
 
 /** The session's undo and redo entry points, guarded and loop-waking. */
@@ -79,6 +114,8 @@ export interface HistoryCommandDeps {
   readonly queue: DirtyTileQueue;
   readonly router: ToolInputRouter;
   readonly requestFrame: () => void;
+  /** Empties the cache for a bulk entry; see {@link UndoInvalidationDeps}. */
+  readonly invalidateAllTiles?: () => void;
 }
 
 /**
@@ -101,13 +138,14 @@ export interface HistoryCommandDeps {
  * @returns The pair of commands.
  */
 export function createHistoryCommands(deps: HistoryCommandDeps): HistoryCommands {
-  const { undo, store, queue, router, requestFrame } = deps;
+  const { undo, store, queue, router, requestFrame, invalidateAllTiles } = deps;
+  const invalidate = invalidateAllTiles === undefined ? {} : { invalidateAllTiles };
   return {
     undo: (camera: CameraState): boolean => {
       if (router.activePointer() !== null) {
         return false;
       }
-      const changed = undoEdit({ undo, store, queue, camera });
+      const changed = undoEdit({ undo, store, queue, camera, ...invalidate });
       if (changed) {
         requestFrame();
       }
@@ -117,7 +155,7 @@ export function createHistoryCommands(deps: HistoryCommandDeps): HistoryCommands
       if (router.activePointer() !== null) {
         return false;
       }
-      const changed = redoEdit({ undo, store, queue, camera });
+      const changed = redoEdit({ undo, store, queue, camera, ...invalidate });
       if (changed) {
         requestFrame();
       }

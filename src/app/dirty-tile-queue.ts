@@ -151,6 +151,19 @@ export class DirtyTileQueue {
   size(): number {
     return this.order.length;
   }
+
+  /**
+   * Drops every queued tile.
+   *
+   * For an invalidation that flushes the whole cache (a bulk edit, ADR 0011):
+   * the queued work was derived from rects that no longer describe the screen,
+   * and every visible tile will be re-queued by the frame body's pan fill. It
+   * allocates nothing.
+   */
+  clear(): void {
+    this.pending.clear();
+    this.order.length = 0;
+  }
 }
 
 /**

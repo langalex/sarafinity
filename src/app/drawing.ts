@@ -16,13 +16,12 @@
  * 3. A commit enqueues its tiles and clears the overlay; the next frame
  *    rasterizes them.
  *
- * The one piece of policy here is **how a tool's settings become a style row**.
- * `scene` owns the deduplicated table; `tool-settings` owns the user's choices;
- * neither may import the other (AGENTS.md §7 — settings are app state, `scene` is
- * a leaf). This file is the seam: it interns a `StyleSpec` from the active tool's
- * settings and hands the resulting id to `ToolSession`. Because interning is
- * value-deduplicated, drawing the same colour twice reuses one row, and a colour
- * change touches no existing stroke (plan §7.6).
+ * The policy that turns a tool's current settings into a style row lives in
+ * `style-resolver.ts` — `scene` owns the deduplicated table, `tool-settings`
+ * owns the user's choices, and neither may import the other (AGENTS.md §7). The
+ * active tool and its switch rules live in `tool-selection.ts`, and the defaults
+ * a headless session falls back to live in `drawing-defaults.ts`; this file
+ * assembles them.
  *
  * The queue is keyed by tile and drained centre-out, so the tile under the
  * user's focus sharpens first when a zoom or a large edit dirties many tiles
@@ -30,22 +29,8 @@
  */
 
 import type { CameraState } from '../camera/index.ts';
-import {
-  createRasterSurface,
-  createSceneRasterizer,
-  idealLod,
-  tileWorldRect,
-  type SceneRasterizer,
-  type TileKey,
-} from '../render/index.ts';
-import {
-  SceneStore,
-  StyleTable,
-  UndoStack,
-  layerId,
-  penPreset,
-  type StyleSpec,
-} from '../scene/index.ts';
+import { idealLod, type SceneRasterizer, type TileKey } from '../render/index.ts';
+import { SceneStore, StyleTable, UndoStack, layerId, type StyleSpec } from '../scene/index.ts';
 import {
   EraserTool,
   ToolSession,
@@ -53,11 +38,7 @@ import {
   type ToolKind,
   type WorldPoint,
 } from '../tools/index.ts';
-import {
-  InMemorySettingsStorage,
-  ToolSettingsStore,
-  type ToolSettings,
-} from '../tool-settings/index.ts';
+import type { ToolSettingsStore } from '../tool-settings/index.ts';
 import { ToolInputRouter } from '../input/index.ts';
 import { DirtyTileQueue, type TileProducer } from './dirty-tile-queue.ts';
 import { createHistoryCommands } from './undo-invalidation.ts';
@@ -65,6 +46,11 @@ import { createToolHost } from './tool-host.ts';
 import { createEraserRadiusWorld } from './eraser-radius.ts';
 import type { WorldRect } from '../shared/index.ts';
 import { createObjectIdFactory } from './object-id-factory.ts';
+import { canEraseAll as hasArtwork, eraseAll as eraseWholeDrawing } from './erase-all.ts';
+import type { EraseAllDeps } from './erase-all.ts';
+import { createDefaultRasterizer, createDefaultSettings } from './drawing-defaults.ts';
+import { createStyleResolver } from './style-resolver.ts';
+import { selectTool, type ToolSelection } from './tool-selection.ts';
 
 /** One base layer until layers are user-visible (ADR 0006). */
 const BASE_LAYER = layerId('base');
@@ -142,6 +128,32 @@ export interface DrawingSession {
   eraserCursor(): WorldPoint | undefined;
   /** The settings store the tray edits; the session re-reads it per commit. */
   settings(): ToolSettingsStore;
+  /**
+   * Removes every object in the drawing as one undoable action.
+   *
+   * The whole clear is one history entry (one undo brings it back) and the tile
+   * cache is flushed rather than re-rasterized by rect — the union of every
+   * stroke's bbox can span the world bound (ADR 0011). Refused while a gesture
+   * is in progress, like undo and redo.
+   *
+   * @returns True when something was removed; false on an empty drawing.
+   */
+  eraseAll(): boolean;
+  /** True when there is artwork to erase; drives the "Erase all" button. */
+  canEraseAll(): boolean;
+  /**
+   * Subscribes to every accepted scene edit, including a document load.
+   *
+   * Chrome that mirrors "is the drawing empty?" needs this rather than
+   * {@link subscribeHistory}: a load applies objects through `store.apply`
+   * without touching the undo stack, so a reloaded drawing would otherwise leave
+   * the erase button disabled. A commit, an erase, a clear, an undo, a redo, and
+   * a load all report here.
+   *
+   * @param listener - Called after every accepted mutation.
+   * @returns An unsubscribe function.
+   */
+  subscribeEdits(listener: () => void): () => void;
 }
 
 export interface DrawingSessionOptions {
@@ -186,6 +198,16 @@ export interface DrawingSessionOptions {
    * fresh install (black ink, ink preset). The app always supplies the real one.
    */
   readonly settings?: ToolSettingsStore;
+  /**
+   * Empties every cached tile, for a whole-drawing clear and its undo/redo.
+   *
+   * Production passes `cache.clear()`. A clear changes every tile, and the union
+   * of every stroke's bbox is not a usable invalidation rect, so the cache is
+   * flushed and the frame body re-rasterizes what is visible (ADR 0011). Absent
+   * for a test or headless caller with no cache; the session then leaves tile
+   * invalidation to its caller.
+   */
+  readonly invalidateAllTiles?: () => void;
 }
 
 /**
@@ -234,6 +256,9 @@ export function createDrawingSession(options: DrawingSessionOptions): DrawingSes
     toolState,
     camera,
     requestFrame,
+    ...(options.invalidateAllTiles === undefined
+      ? {}
+      : { invalidateAllTiles: options.invalidateAllTiles }),
   });
 }
 
@@ -334,67 +359,6 @@ function createToolSession(pieces: ToolSessionPieces): ToolSession {
   });
 }
 
-/**
- * Interns a tool's current settings into the style table.
- *
- * This is the seam described at the top of the file. Four rules it encodes:
- *
- * - **Blend is implied by the preset, not chosen freely.** The user picks a
- *   preset (ink/pencil/marker) and that preset owns the blend mode: a marker is
- *   always `multiply`. Letting blend float independently would let the UI build a
- *   "pencil that multiplies", which is not a thing the plan defines.
- * - **The width is converted from screen pixels to world units at this zoom**
- *   (ADR 0008). The setting is what the user should see under the pen, so it is
- *   divided by the camera zoom before it reaches the style table: at 4× zoom an
- *   8 px setting stores 2 world units, and the committed stroke looks the same
- *   thickness as one drawn at 1×. `scene` only ever knows world widths, so the
- *   conversion lives here, at the seam that has both the settings and the camera.
- * - **Interning is value-deduplicated**, so the table stays small and a commit
- *   costs a `Map` lookup in the common case.
- * - **Nothing is mutated.** An existing stroke holds its own style id; interning
- *   a new row cannot reach it (plan §7.6), and the same zoom therefore does not
- *   rewrite previously committed ink.
- *
- * @param styles - The document's style table.
- * @param settings - The user's per-tool settings.
- * @param camera - Reads the current camera; its zoom converts the width.
- * @returns A resolver from tool kind to an interned style id.
- */
-function createStyleResolver(
-  styles: StyleTable,
-  settings: ToolSettingsStore,
-  camera: () => CameraState,
-): (tool: ToolKind) => number {
-  return (tool: ToolKind): number => {
-    const values: ToolSettings = settings.forTool(tool);
-    const preset = penPreset(values.preset);
-    // `screen = world × zoom`, so the on-screen setting divided by zoom is the
-    // world width that renders at that thickness (ADR 0008). The camera clamps
-    // zoom to [0.02, 256]; guarding here keeps a mis-wired camera callback from
-    // handing `NaN` to the style table, which would reject the commit.
-    const zoom = camera().zoom;
-    const widthWorld = values.widthPx / (Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
-    return styles.intern({
-      colorHex: values.colorHex,
-      opacity: values.opacity,
-      widthWorld,
-      blend: preset.blend,
-      preset: preset.id,
-    });
-  };
-}
-
-/**
- * Builds the settings a session uses when the app supplies none.
- *
- * In-memory storage means "a fresh install that does not remember": black ink on
- * the pen, exactly as the real store's defaults. Only a test or a headless caller
- * takes this path; the app passes the `localStorage`-backed store.
- */
-function createDefaultSettings(): ToolSettingsStore {
-  return new ToolSettingsStore(new InMemorySettingsStorage());
-}
-
 /** Collaborators the eraser's invalidation path needs. */
 interface EraserPieces {
   readonly store: SceneStore;
@@ -435,32 +399,6 @@ function createEraser(pieces: EraserPieces): EraserTool {
   });
 }
 
-/**
- * Builds the production tile rasterizer, the one that needs an offscreen canvas.
- *
- * Kept in its own function so `createDrawingSession` reads as a list of parts
- * rather than a nest of canvas setup, and so the canvas dependency is a single
- * line a `node` test can skip by injecting its own producer.
- */
-function createDefaultRasterizer(
-  camera: () => CameraState,
-  styles: StyleTable,
-  store: SceneStore,
-): SceneRasterizer {
-  return createSceneRasterizer({
-    surface: createRasterSurface(camera()),
-    styleOf: (id) => styles.get(id),
-    objectsInTile: (tile) => store.queryVisible(tileRect(tile)),
-  });
-}
-
-/** Mutable tool selection plus the eraser cursor position. */
-interface ToolSelection {
-  current: ToolKind;
-  /** The eraser cursor's world position; `null` while hidden. */
-  cursor: WorldPoint | null;
-}
-
 /** Everything {@link assembleSession} closes over. */
 interface SessionPieces {
   readonly router: ToolInputRouter;
@@ -477,6 +415,8 @@ interface SessionPieces {
   readonly requestFrame: () => void;
   /** The eraser's live world radius, shared with the overlay cursor. */
   readonly eraserRadiusWorld: () => number;
+  /** Empties the cache for a bulk clear; see {@link DrawingSessionOptions}. */
+  readonly invalidateAllTiles?: () => void;
 }
 
 /**
@@ -488,9 +428,68 @@ interface SessionPieces {
  * source of truth rather than two copies that can disagree.
  */
 function assembleSession(pieces: SessionPieces): DrawingSession {
-  const { router, store, styles, undo, queue, rasterizer, session, eraser } = pieces;
-  const { settings, toolState, camera, requestFrame, eraserRadiusWorld } = pieces;
-  const history = createHistoryCommands({ undo, store, queue, router, requestFrame });
+  return {
+    ...assembleSceneView(pieces),
+    ...assembleGestureView(pieces),
+  };
+}
+
+/** The scene/history half of the session's public surface. */
+type SceneView = Pick<
+  DrawingSession,
+  | 'router'
+  | 'store'
+  | 'styles'
+  | 'undo'
+  | 'drainDirtyTiles'
+  | 'invalidateVisible'
+  | 'invalidateWorld'
+  | 'undoOne'
+  | 'redoOne'
+  | 'canUndo'
+  | 'canRedo'
+  | 'subscribeHistory'
+  | 'subscribeEdits'
+  | 'pendingTileCount'
+>;
+
+/** The overlay/tool/erase half of the session's public surface. */
+type GestureView = Pick<
+  DrawingSession,
+  | 'previewPoints'
+  | 'activeStyle'
+  | 'isDrawing'
+  | 'activeTool'
+  | 'setTool'
+  | 'eraserRadiusWorld'
+  | 'eraserOverInk'
+  | 'setEraserCursor'
+  | 'eraserCursor'
+  | 'settings'
+  | 'eraseAll'
+  | 'canEraseAll'
+>;
+
+/**
+ * Builds the scene and history operations: what the frame body and the history
+ * buttons read.
+ *
+ * Split from {@link assembleGestureView} for the AGENTS.md §6 size limit; the
+ * seam is real, since these are the operations that touch tiles and history
+ * while the gesture half only touches the overlay and the active tool.
+ */
+function assembleSceneView(pieces: SessionPieces): SceneView {
+  const { router, store, styles, undo, queue, rasterizer } = pieces;
+  const { camera, requestFrame, invalidateAllTiles } = pieces;
+  const invalidate = invalidateAllTiles === undefined ? {} : { invalidateAllTiles };
+  const history = createHistoryCommands({
+    undo,
+    store,
+    queue,
+    router,
+    requestFrame,
+    ...invalidate,
+  });
   return {
     router,
     store,
@@ -507,15 +506,32 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
       queue.pushAncestors(rect, lod);
       requestFrame();
     },
-    previewPoints: () => session.previewPoints(),
-    activeStyle: () => session.activeStyle(),
-    isDrawing: () => session.isDrawing(),
     undoOne: (current: CameraState): boolean => history.undo(current),
     redoOne: (current: CameraState): boolean => history.redo(current),
     canUndo: () => undo.canUndo(),
     canRedo: () => undo.canRedo(),
     subscribeHistory: (listener: () => void): (() => void) => undo.subscribe(listener),
+    subscribeEdits: (listener: () => void): (() => void) => store.observeEdits(listener),
     pendingTileCount: () => queue.size(),
+  };
+}
+
+/** Builds the tool, overlay, and erase-all operations. */
+function assembleGestureView(pieces: SessionPieces): GestureView {
+  const { store, undo, queue, router, session, eraser } = pieces;
+  const { settings, toolState, requestFrame, eraserRadiusWorld } = pieces;
+  const eraseDeps: EraseAllDeps = {
+    store,
+    undo,
+    queue,
+    router,
+    requestFrame,
+    invalidateAllTiles: pieces.invalidateAllTiles ?? noop,
+  };
+  return {
+    previewPoints: () => session.previewPoints(),
+    activeStyle: () => session.activeStyle(),
+    isDrawing: () => session.isDrawing(),
     activeTool: () => toolState.current,
     setTool: (tool: ToolKind): void => {
       selectTool({ session, toolState, settings, requestFrame }, tool);
@@ -528,56 +544,14 @@ function assembleSession(pieces: SessionPieces): DrawingSession {
     },
     eraserCursor: () => toolState.cursor ?? undefined,
     settings: () => settings,
+    eraseAll: () => eraseWholeDrawing(eraseDeps),
+    canEraseAll: () => hasArtwork(store),
   };
 }
 
-/** Collaborators tool switching needs. */
-interface ToolSelectionDeps {
-  readonly session: ToolSession;
-  readonly toolState: ToolSelection;
-  readonly settings: ToolSettingsStore;
-  readonly requestFrame: () => void;
-}
-
-/**
- * Switches the active tool.
- *
- * Three rules, in order:
- *
- * 1. **A stroke in progress belongs to the tool that started it.** Switching
- *    mid-gesture discards it rather than committing it as the new tool.
- * 2. **The settings store follows the tool**, because colour is per tool: the
- *    tray's highlight and the next stroke's colour must move together.
- * 3. **Leaving the eraser hides its cursor**, or the ring follows the pointer
- *    as stale chrome.
- *
- * @param deps - The tool session, selection, settings, and frame wake.
- * @param tool - The tool to select.
- */
-function selectTool(deps: ToolSelectionDeps, tool: ToolKind): void {
-  const { session, toolState, settings, requestFrame } = deps;
-  if (toolState.current === tool) {
-    return;
-  }
-  session.cancel();
-  toolState.current = tool;
-  settings.setActiveTool(tool);
-  if (tool !== 'eraser') {
-    toolState.cursor = null;
-  }
-  requestFrame();
-}
-
-/**
- * The world rect a tile covers.
- *
- * Delegated to `tileWorldRect` rather than re-derived with a literal 512: the
- * span is `TILE_SIZE_PX / 2^lod` and negative LODs are valid, so a hand-copied
- * formula silently drifts the moment either changes (it did, in this file and in
- * `drawing-app.ts`, when coarse LODs were added).
- */
-function tileRect(tile: TileKey): WorldRect {
-  return tileWorldRect(tile);
+/** A no-op used when a headless session supplies no cache flush. */
+function noop(): void {
+  // Intentionally empty: the caller owns tile invalidation in this configuration.
 }
 
 /** Re-exported for the frame body, which needs the style lookup type. */

@@ -174,6 +174,14 @@ Two paths consume the dirty rect, and both must read it in the same order:
 The eraser cursor is drawn on the overlay, not into tiles: a ring is transient
 feedback and must never trigger rasterization (invariant 3).
 
+A **whole-drawing clear** ("Erase all") and its undo/redo do not go through the
+rect path at all. The union of every stroke's bbox can cover the world bound, so
+at a coarse LOD `pushRect` would enumerate millions of tiles. ADR 0011 fixes the
+rule: flush the cache (`TileCache.clear`) and drop the queue, then let the frame
+body's pan fill re-rasterize what is visible. A bulk history entry is recognised
+by its op count (`UndoStack.undoOpCount`/`redoOpCount` > 1), so a single-stroke
+undo keeps ADR 0004's rect rule.
+
 ## What is not implemented yet
 
 - **Progressive sharpening on zoom** (plan §5.6): no settle timer, no center-out
