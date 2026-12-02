@@ -30,8 +30,10 @@ import {
 } from '../tool-settings/index.ts';
 import {
   mountColourControls,
+  mountEraseAllButton,
   mountHistoryBar,
   mountToolSettingsBar,
+  type EraseAllControls,
   type HistoryControls,
 } from '../ui/index.ts';
 import {
@@ -79,12 +81,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     createToolSink(drawing, state),
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
-  const colourControls = mountColourControls({ parent: shell.root, settings });
-  const settingsBar = mountToolSettingsBar({ parent: shell.root, settings });
-  const history = mountHistoryBar({
-    parent: shell.root,
-    history: createHistoryControls(drawing, state),
-  });
+  const ui = mountDrawingUi({ root: shell.root, drawing, settings, state });
   const persistence = attachPersistence({ drawing, scheduler });
 
   scheduler.setFrameHandler(
@@ -112,15 +109,53 @@ export function createDrawingApp(pieces: AppPieces): App {
     renderer,
     detachUi: () => {
       persistence?.dispose();
-      history.dispose();
-      settingsBar.dispose();
-      colourControls.dispose();
+      ui.dispose();
     },
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);
       // A dpr change moves the ideal LOD, so every visible tile is stale.
       scheduler.requestFrame();
     }, scheduler),
+  };
+}
+
+/** The chrome the drawing app mounts, bundled so teardown removes all of it. */
+interface DrawingUi {
+  dispose(): void;
+}
+
+/**
+ * Mounts the drawing app's chrome: colour controls, tool settings, history, and
+ * the "Erase all" button.
+ *
+ * Split from {@link createDrawingApp} for the AGENTS.md §6 size limit, and
+ * because mounting and disposing are one concern: every handle returned here is
+ * disposed in the same place, so none can be forgotten.
+ */
+function mountDrawingUi(options: {
+  readonly root: HTMLElement;
+  readonly drawing: DrawingSession;
+  readonly settings: ToolSettingsStore;
+  readonly state: AppState;
+}): DrawingUi {
+  const { root, drawing, settings, state } = options;
+  const colourControls = mountColourControls({ parent: root, settings });
+  const settingsBar = mountToolSettingsBar({ parent: root, settings });
+  const history = mountHistoryBar({
+    parent: root,
+    history: createHistoryControls(drawing, state),
+  });
+  const eraseAll = mountEraseAllButton({
+    parent: root,
+    controls: createEraseAllControls(drawing),
+  });
+  return {
+    dispose(): void {
+      eraseAll.dispose();
+      history.dispose();
+      settingsBar.dispose();
+      colourControls.dispose();
+    },
   };
 }
 
@@ -145,8 +180,34 @@ function createSession(options: {
     onInvalidate: (rect, lod) => {
       cache.dropFinerThan(rect, lod);
     },
+    // A whole-drawing clear changes every cached tile, and its union rect is
+    // unbounded; flushing the cache lets the frame body re-rasterize what is
+    // visible from the now-empty scene (ADR 0011).
+    invalidateAllTiles: () => {
+      cache.clear();
+    },
     settings,
   });
+}
+
+/**
+ * Builds the "Erase all" button's view of the session.
+ *
+ * The button lives in `ui`, which may not import `scene` (AGENTS.md §7), so the
+ * predicate and command arrive as callbacks. `subscribe` uses the **edit**
+ * subscription, not the history one: every event that can change whether the
+ * drawing is empty — a commit, an erase, an undo, a redo, a clear, and a
+ * document load — reaches the store's edit observer. The history subscription
+ * misses a load, which would leave the button disabled on a reloaded drawing.
+ */
+function createEraseAllControls(drawing: DrawingSession): EraseAllControls {
+  return {
+    canEraseAll: () => drawing.canEraseAll(),
+    eraseAll: () => {
+      drawing.eraseAll();
+    },
+    subscribe: (listener) => drawing.subscribeEdits(listener),
+  };
 }
 
 /**

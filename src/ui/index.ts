@@ -38,3 +38,10 @@ export {
   type HistoryBarOptions,
   type HistoryControls,
 } from './history-bar.ts';
+export {
+  ERASE_ALL_LABEL,
+  mountEraseAllButton,
+  type EraseAllButtonHandle,
+  type EraseAllButtonOptions,
+  type EraseAllControls,
+} from './erase-all-button.ts';

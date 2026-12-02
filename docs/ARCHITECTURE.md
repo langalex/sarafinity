@@ -84,6 +84,7 @@ index.html
        ├─ src/app/app-boot.ts   shared scaffolding: camera, resize, scheduler, input host
        ├─ src/app/drawing-app.ts  the drawing variant: wires session + frame + input
        ├─ src/app/drawing.ts    the drawing session: scene, tool, commit path
+       ├─ src/app/erase-all.ts  whole-drawing clear as one undo entry (ADR 0011)
        ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
        ├─ src/app/frame.ts      the per-frame body
        ├─ src/app/shell.ts      two stacked canvases, touch-action:none
@@ -344,6 +345,7 @@ The pieces and their responsibilities:
 | `tool-settings-bar.ts` | size and opacity sliders plus preset buttons for the **active** tool (M2-14) |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
+| `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty (ADR 0011) |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
 it is static chrome, not reactive scene state, and keeping it out of any framework
@@ -396,6 +398,13 @@ a tool router for input and a `DrawingSession` for the frame body. Its rules:
   region — caught by `drawing-undo-invalidation.test.ts`.
 - **An erase is invalidated the same way a commit is**: the removed strokes' bbox
   at the ideal LOD plus its cached ancestors (ADR 0004).
+- **A whole-drawing clear flushes the cache, it does not invalidate a rect.**
+  "Erase all" removes every object, and their union bbox can cover the world
+  bound, so a rect invalidation would enumerate millions of tiles. The clear is
+  one history entry of many inverse ops (`UndoStack.pushGroup`); the cache is
+  emptied (`TileCache.clear`) and the frame body's pan fill repaints what is
+  visible (ADR 0011). The clear's undo/redo is recognised by the entry's op count
+  and flushed the same way; a single-stroke undo keeps ADR 0004's rule.
 - **The tool's screen-space width becomes a world width here.** `createStyleResolver`
   divides `ToolSettings.widthPx` by the camera zoom when it interns the style
   (ADR 0008). This is the one place with both the settings and the camera; `scene`
