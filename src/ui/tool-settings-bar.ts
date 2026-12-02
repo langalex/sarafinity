@@ -64,9 +64,14 @@ const BAR_CSS = `
   color: ${PALETTE_SWATCH_RING_HEX};
   font: 12px/1.4 system-ui, -apple-system, sans-serif;
 }
+/* The readout column is sized for its widest value ("10.5 px" — four glyphs
+   plus the unit), not a round number: at 40px the longest size wrapped at the
+   space onto a second line and the whole bar grew a row taller as the slider
+   crossed a half pixel (M2-14). 52px is that worst case with slack for the
+   fallback system font; the slider keeps 1fr so only the readout flexes. */
 .tool-settings-field {
   display: grid;
-  grid-template-columns: 52px 1fr 40px;
+  grid-template-columns: 52px 1fr 52px;
   align-items: center;
   gap: 8px;
 }
@@ -77,6 +82,9 @@ const BAR_CSS = `
 .tool-settings-value {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  /* A readout is one number and its unit; it must never wrap, or the bar's
+     height becomes a function of the slider position. */
+  white-space: nowrap;
 }
 .tool-settings-presets {
   display: flex;
