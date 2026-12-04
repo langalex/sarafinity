@@ -82,9 +82,13 @@ describe('outlineInTileSpace', () => {
     });
     const tile: TileKey = { i: 1_000_000, j: 1_000_000, lod: 9 };
     const outline = outlineInTileSpace(far, 2, tile);
-    // Every coordinate is now within one tile span of the origin, i.e. tiny.
+    // Every coordinate is now within two tile spans of the origin, i.e. tiny.
+    // The stroke runs from the tile origin to one span away (the endpoint at
+    // local x = 1) and the round cap bulges half a width further (another 1), so
+    // the correct maximum is exactly 2. A much larger value here would mean the
+    // world coordinate leaked into the path and lost float64 precision.
     for (const value of outline) {
-      expect(Math.abs(value)).toBeLessThan(2);
+      expect(Math.abs(value)).toBeLessThanOrEqual(2 + 1e-6);
     }
   });
 
