@@ -129,7 +129,7 @@ raster and composite never read the live zoom to scale a committed stroke, which
 is what keeps tiles world-aligned and a stroke identical after pan, zoom, and
 reload.
 
-Three order/shape rules with a real bug behind them:
+Four order/shape rules with a real bug behind them:
 
 - **Smooth before resample.** Resampling first collapses a corner to a single
   vertex among collinear neighbours, and a spline through collinear points is a
@@ -147,6 +147,29 @@ Three order/shape rules with a real bug behind them:
   the stroke flipped or rotated. The cap now sweeps a constant `+π` from the
   first rim point, and `caps.test.ts` checks every direction at three widths
   that no cap vertex lands inside the stroke's half-width.
+- **The cap fan's segment count is fixed and generous — 32, not six.** A fan of
+  straight segments inscribes a polygon inside the true cap circle. Six segments
+  put the flat spots 3.4% of the radius inside it: one device pixel on a 32 px
+  half-width and more as the width setting rises, so a wide stroke ended in a
+  visibly faceted, blunt tip while the overlay's native round cap looked smooth.
+  Thirty-two segments push the flat spots below a tenth of a device pixel at the
+  widest setting (64 px at dpr 2). The count is world-fixed rather than
+  zoom-derived because the stored outline is resolution-independent: the same
+  polygon is rebuilt at every LOD, and a count that varied would change the cap's
+  extent between the commit-time bbox and the raster fill.
+
+**Direction comes from a chord only if the chord can carry one.** Geometry is
+stored as `Float32Array`, so at world ±1e5 a quantum is ~0.008 and at ±1e6 it is
+~0.06. The resampler emits about one vertex per device pixel, which at high zoom
+is *below* that quantum: a chord of one quantum in one axis and nothing in the
+other has a perpendicular 90° off the stroke. Averaged into the end vertex's
+mitre it rotated both rim points and the whole cap by half that error — a wide
+stroke ended in a step. `outline.ts` now compares each chord against a
+float32-derived noise floor (`magnitude · 2^-21`, four to eight quanta) and uses
+the nearest leg that clears it. When *no* leg clears it — the whole path is
+quantised — the longest available baseline is used rather than nothing, because
+returning a constant normal would flatten the stroke into one straight band.
+`caps.test.ts` pins both the far-origin cap and the fully-quantised path.
 
 The rasterizer builds a per-tile draw plan (paint order, style-run batching,
 cull) and fills every stroke with one `fill('nonzero')` at tile-local

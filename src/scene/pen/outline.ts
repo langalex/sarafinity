@@ -48,8 +48,44 @@ export type { CapStyle, TaperOptions } from './taper.ts';
  * hit test and the bench, which measure against a nominal width.
  */
 export const DEFAULT_PRESSURE_FLOOR = 0.15;
-/** Arc segments in a round cap; 6 is smooth at typical stroke sizes. */
-const CAP_SEGMENTS = 6;
+
+/**
+ * Arc segments in a round cap.
+ *
+ * A fan of straight segments inscribes a polygon inside the true cap circle; the
+ * depth of each flat spot is `r · (1 − cos(π / (2·segments)))`. The old constant
+ * of six put that at 3.4% of the radius — roughly one device pixel on a 32 px
+ * half-width and more as the width setting grows, so a wide stroke's ends read as
+ * blunt, faceted tips. Thirty-two segments bring the flat spot to 0.12% of the
+ * radius: under a tenth of a device pixel at the 64 px maximum width on a 2×
+ * display, and still sub-pixel at 600 dpi print.
+ *
+ * The count is deliberately fixed rather than derived from a zoom or LOD. The
+ * stored outline is resolution-independent — every tile at every LOD rebuilds the
+ * same polygon — and a count that varied would make the cap's extent differ
+ * between the commit-time bbox and the raster-time fill.
+ */
+const CAP_SEGMENTS = 32;
+/** A segment shorter than this is never a usable direction (see `directionNoiseFloor`). */
+const MIN_DIRECTION_LENGTH = 1e-9;
+/**
+ * Shortest chord, as a fraction of its coordinates' magnitude, that can carry a
+ * trusted direction.
+ *
+ * Float32's quantum is `2^-23` of the magnitude, so this is four to eight quanta:
+ * a chord below it is rounding noise rather than travel, and its perpendicular is
+ * arbitrarily rotated. See {@link directionNoiseFloor}.
+ */
+const FLOAT32_DIRECTION_NOISE = 2 ** -21;
+/**
+ * Longest number of neighbours {@link legPerpendicular} searches for a usable
+ * chord.
+ *
+ * The pipeline resamples at one device pixel, so the next point almost always
+ * clears the noise floor and the first step succeeds. Four is enough for a
+ * quantised tail while keeping the per-vertex cost bounded on pathological input.
+ */
+const MAX_LEG_LOOKAHEAD = 4;
 
 /**
  * Width at a point, from base width and normalized pressure.
@@ -254,12 +290,17 @@ function readPoint(points: readonly number[], index: number): Vec {
 }
 
 /**
- * The unit normal at a vertex, averaged across the adjacent segments.
+ * The unit normal at a vertex, averaged across the adjacent legs.
  *
  * Averaging is the mitre: using only the incoming segment's perpendicular leaves
  * a notch on the outside of every turn. Degenerate neighbours are skipped (their
  * perpendicular is undefined) and a vertex surrounded by degenerate segments
  * reuses the last good normal, so a held-still stylus cannot produce `NaN`.
+ *
+ * A leg too short to express its direction is skipped in favour of a longer one
+ * (see {@link legPerpendicular}). That matters most at the ends, where the cap's
+ * whole orientation comes from one normal: a quantisation-dominated final chord
+ * would otherwise rotate the cap off the stroke's axis.
  */
 function normalAt(
   points: readonly number[],
@@ -267,12 +308,10 @@ function normalAt(
   index: number,
   state: NormalState,
 ): Vec {
-  const here = readPoint(points, index);
   let sumX = 0;
   let sumY = 0;
   if (index > 0) {
-    const previous = readPoint(points, index - 1);
-    const unit = unitPerpendicular(previous, here);
+    const unit = legPerpendicular(points, pointCount, index, -1);
     if (unit !== undefined) {
       sumX += unit.x;
       sumY += unit.y;
@@ -280,8 +319,7 @@ function normalAt(
     }
   }
   if (index < pointCount - 1) {
-    const next = readPoint(points, index + 1);
-    const unit = unitPerpendicular(here, next);
+    const unit = legPerpendicular(points, pointCount, index, 1);
     if (unit !== undefined) {
       sumX += unit.x;
       sumY += unit.y;
@@ -289,28 +327,144 @@ function normalAt(
     }
   }
   const length = Math.hypot(sumX, sumY);
-  if (length < 1e-9) {
-    // Opposite neighbours (a perfect fold-back) or an all-degenerate vertex.
-    return state.last ?? { x: 0, y: -1 };
+  if (length < MIN_DIRECTION_LENGTH) {
+    // Opposite neighbours (a perfect fold-back), a quantised path with no
+    // trustworthy leg, or an all-degenerate vertex. `longestLeg` is the best
+    // available estimate when the quantiser has eaten every chord.
+    const best = longestLeg(points, pointCount, index);
+    return best ?? state.last ?? { x: 0, y: -1 };
   }
   return { x: sumX / length, y: sumY / length };
 }
 
 /**
- * Unit perpendicular to the segment `from → to`, or `undefined` when the segment
- * has no direction.
+ * The perpendicular for the leg leaving `index` toward `step` (`±1`), reaching
+ * past neighbours whose chord is too short to carry a direction.
+ *
+ * Stored geometry is `Float32Array`, so a chord spanning only a few quanta of its
+ * coordinate magnitude has an essentially arbitrary direction. At ±1e5 the
+ * quantum is ~0.008 world units, and the resampler emits one point per device
+ * pixel: a pen lift that barely moves leaves a final chord of one quantum in one
+ * axis, whose perpendicular is 90° off the stroke. The cap built from it bulges
+ * sideways instead of forward, which reads as a cut-off or rotated end —
+ * proportional to the stroke width and invisible on a hairline.
+ *
+ * The nearest leg that clears {@link directionNoiseFloor} is used instead, because
+ * a rejected leg's perpendicular is arbitrarily rotated and must not be averaged
+ * in — summing a 90°-wrong normal into the mitre tilts the rim and the cap by
+ * half that error.
+ *
+ * The lookahead is bounded so a pathological entirely-quantised path costs a
+ * constant factor per vertex rather than turning the build into a quadratic.
+ */
+function legPerpendicular(
+  points: readonly number[],
+  pointCount: number,
+  index: number,
+  step: 1 | -1,
+): Vec | undefined {
+  for (let lookahead = 1; lookahead <= MAX_LEG_LOOKAHEAD; lookahead += 1) {
+    const neighbour = index + step * lookahead;
+    if (neighbour < 0 || neighbour >= pointCount) {
+      return undefined;
+    }
+    // Travel order, not read order: `chordPerpendicular` always walks from the
+    // lower index to the higher, which is the direction the stroke was drawn.
+    const unit =
+      step === 1
+        ? chordPerpendicular(points, index, neighbour)
+        : chordPerpendicular(points, neighbour, index);
+    if (unit !== undefined) {
+      return unit;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The longest usable leg at a vertex, from either side, for the case where no
+ * leg clears the noise floor.
+ *
+ * That regime is real: at 1e6 world units with a 64× zoom the resampler's step is
+ * below a float32 quantum and every chord quantises. Returning `undefined` there
+ * would leave every normal at a constant, which flattens the stroke into one
+ * straight band; the longest chord's direction is noise, but the *drift* across
+ * several points still points along the path, so a wider baseline is the best
+ * estimate available.
+ */
+function longestLeg(points: readonly number[], pointCount: number, index: number): Vec | undefined {
+  let best: Vec | undefined;
+  let bestLength = 0;
+  for (const step of [-1, 1] as const) {
+    const neighbour = index + step * MAX_LEG_LOOKAHEAD;
+    if (neighbour < 0 || neighbour >= pointCount) {
+      continue;
+    }
+    const unit =
+      step === 1
+        ? chordPerpendicular(points, index, neighbour)
+        : chordPerpendicular(points, neighbour, index);
+    if (unit === undefined) {
+      continue;
+    }
+    const length = Math.hypot(
+      (points[index * 2] ?? 0) - (points[neighbour * 2] ?? 0),
+      (points[index * 2 + 1] ?? 0) - (points[neighbour * 2 + 1] ?? 0),
+    );
+    if (length > bestLength) {
+      best = unit;
+      bestLength = length;
+    }
+  }
+  return best;
+}
+
+/**
+ * The left-hand perpendicular of the chord from point `fromIndex` to `toIndex`,
+ * or `undefined` when the chord is too short to carry a direction.
  *
  * Rotating the direction by −90° gives the "left" normal for a path travelling
- * in increasing x, which is the convention the outline walk assumes.
+ * in increasing x, which is the convention the outline walk assumes. Callers pass
+ * the indices in travel order, so the returned normal is always on the left of
+ * the stroke.
  */
-function unitPerpendicular(from: Vec, to: Vec): Vec | undefined {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const length = Math.hypot(dx, dy);
-  if (length < 1e-9) {
+function chordPerpendicular(
+  points: readonly number[],
+  fromIndex: number,
+  toIndex: number,
+): Vec | undefined {
+  const fromX = points[fromIndex * 2] ?? 0;
+  const fromY = points[fromIndex * 2 + 1] ?? 0;
+  const toX = points[toIndex * 2] ?? 0;
+  const toY = points[toIndex * 2 + 1] ?? 0;
+  // `sqrt` rather than `hypot`: this runs twice per vertex inside the tile raster
+  // budget, and every chord here is far from overflow, the only case `hypot` buys.
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const length = Math.sqrt(dx * dx + dy * dy);
+  if (length < directionNoiseFloor(fromX, fromY, toX, toY)) {
     return undefined;
   }
   return { x: dy / length, y: -dx / length };
+}
+
+/**
+ * Shortest chord whose direction is meaningful at these coordinates.
+ *
+ * Stored geometry is `Float32Array`, whose quantum at magnitude `m` is roughly
+ * `m · 2^-23`. A chord of `n` quanta has a direction error near `1/n` radians, so
+ * four quanta caps that around 14°. The bound used here is `m · 2^-21`, the upper
+ * end of the four-quantum range: it can reject a chord of up to eight quanta,
+ * which is still far below one device pixel wherever the source data has real
+ * resolution. Relative arithmetic keeps this to one multiply; a `log2`/`pow`
+ * pair per leg was measurably slower than the rest of the vertex loop.
+ */
+function directionNoiseFloor(fromX: number, fromY: number, toX: number, toY: number): number {
+  const magnitude = Math.max(Math.abs(fromX), Math.abs(fromY), Math.abs(toX), Math.abs(toY));
+  if (magnitude < MIN_DIRECTION_LENGTH) {
+    return MIN_DIRECTION_LENGTH;
+  }
+  return magnitude * FLOAT32_DIRECTION_NOISE;
 }
 
 /**
@@ -333,8 +487,9 @@ function unitPerpendicular(from: Vec, to: Vec): Vec | undefined {
  * direction in seven. At a large diameter that reads as the end of the stroke
  * having been flipped or rotated, and it is invisible at small ones.
  *
- * Six segments keep a triangular silhouette at high zoom from appearing on a
- * wide stroke without adding meaningfully to the vertex count.
+ * The fan's segment count is {@link CAP_SEGMENTS}: enough that the flat spots
+ * between vertices stay below a tenth of a device pixel at the widest stroke the
+ * settings allow, so the tip looks round rather than faceted at every size.
  */
 function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined): void {
   if (from === undefined || to === undefined) {
@@ -343,7 +498,7 @@ function appendCap(polygon: number[], from: Vec | undefined, to: Vec | undefined
   const centerX = (from.x + to.x) / 2;
   const centerY = (from.y + to.y) / 2;
   const radius = Math.hypot(from.x - centerX, from.y - centerY);
-  if (radius < 1e-9) {
+  if (radius < MIN_DIRECTION_LENGTH) {
     return;
   }
   const startAngle = Math.atan2(from.y - centerY, from.x - centerX);
