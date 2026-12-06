@@ -84,8 +84,8 @@ export function printGamutDeltaE(hex: string): number {
  * Reports whether a colour is inside the print-safe subset (M2-13).
  *
  * The bound is a chroma ceiling, not a full CMYK conversion; ADR 0010 records
- * the trade-off. A grey always passes, which is what makes the rule safe to
- * apply to the shade sheet's grayscale row.
+ * the trade-off. A grey always passes, which is why mixing a palette colour
+ * toward white or black cannot push a shade-sheet swatch out of the gamut.
  *
  * @param hex - An `#rrggbb` colour.
  * @returns True when the colour can be reproduced by a CMYK press.

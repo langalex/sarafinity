@@ -2,7 +2,7 @@
  * The shade sheet behind the current-colour chip (plan §7.6 step 2; M2-12).
  *
  * Tapping the current-colour chip opens five tints and five shades of the active
- * hue plus the grayscale row, and each swatch is still **one tap to choose**.
+ * hue, and each swatch is still **one tap to choose**.
  * The sheet is not a colour picker: there is no wheel, no hex field, and no
  * eyedropper (plan §7.6 item 4), and nothing here can express a colour the data
  * layer does not already build.
@@ -106,9 +106,6 @@ const SHEET_CSS = `
   display: grid;
   grid-template-columns: repeat(5, 48px);
   gap: 8px;
-}
-.shade-row-gray {
-  grid-template-columns: repeat(8, 48px);
 }
 .shade-heading {
   margin: 0;

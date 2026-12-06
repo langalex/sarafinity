@@ -19,14 +19,6 @@ describe('shade-sheet names', () => {
     expect(names[9]).toBe('Ocean, shade 5');
   });
 
-  it('keeps the grayscale row named independently of the base hue', () => {
-    // A grey is not "Ocean, grey 3": it is a neutral, and naming it after the
-    // active hue would be false.
-    const sheet = buildShadeSheet('#2B6CB0', 'Ocean');
-    const greys = sheet.filter((entry) => entry.role === 'gray');
-    expect(greys[0]?.name).toBe('grey 1');
-  });
-
   it('falls back to the bare role names when no base name is given', () => {
     const sheet = buildShadeSheet('#2B6CB0');
     expect(sheet[0]?.name).toBe('tint 5');
