@@ -32,7 +32,7 @@
  */
 
 import { buildOutline, penPreset } from '../scene/index.ts';
-import type { PenStroke, StyleSpec } from '../scene/index.ts';
+import type { OutlineOptions, PenPresetId, PenStroke, StyleSpec } from '../scene/index.ts';
 import type { TileKey } from './tile-key.ts';
 import { tileWorldRect } from './tile-key.ts';
 import { worldRectIntersects } from '../shared/index.ts';
@@ -106,23 +106,12 @@ export function outlineInSpace(
   originXWorld: number,
   originYWorld: number,
 ): number[] {
-  const { xs, ys, pressure, origin: strokeOrigin } = stroke.geometry;
-  const points: number[] = [];
-  for (let index = 0; index < xs.length; index += 1) {
-    points.push(xs[index] ?? 0, ys[index] ?? 0);
-  }
-  const spec = penPreset(style.preset);
-  const outline = buildOutline({
-    points,
-    widthWorld: style.widthWorld,
-    pressureFloor: spec.pressureFloor,
-    // The nib is geometry, not paint: every surface that paints a stroke must
-    // rebuild the same direction-varying outline the commit-time bbox was
-    // measured from, or a calligraphic stroke comes back as a round-nib band
-    // (ADR 0019).
-    ...(spec.nib === undefined ? {} : { nib: spec.nib }),
-    ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
-  });
+  const { origin: strokeOrigin } = stroke.geometry;
+  // One assembly for every surface that paints a stroke (tiles, thumbnails, the
+  // live overlay): `outlineOptionsFor` owns which preset fields the rebuild sees,
+  // so a gallery preview cannot silently drop the nib the way a hand-copied
+  // option object would (ADR 0019, ADR 0022).
+  const outline = buildOutline(outlineOptionsFor(stroke, style.widthWorld, style.preset));
   if (outline.length === 0) {
     return outline;
   }
