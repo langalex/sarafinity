@@ -46,7 +46,7 @@ const MAX_TIMESTAMP_MS = 2 ** 48 - 1;
 const ENCODING = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /** What the factory reads from the world. */
-export interface ObjectIdFactoryOptions {
+export interface UlidFactoryOptions {
   /**
    * Millisecond clock. Must be integer-valued; a fractional value would be
    * truncated and silently break the sort order, so it is refused.
@@ -63,22 +63,30 @@ export interface ObjectIdFactoryOptions {
   readonly random?: () => number;
 }
 
+/** The object factory's options; kept as its own name for its public API. */
+export type ObjectIdFactoryOptions = UlidFactoryOptions;
+
 /**
- * Builds an id factory minting time-sortable ULIDs.
+ * Mints 26-character, time-sortable ULIDs as plain strings.
+ *
+ * Document ids and object ids share the encoding but not the type: a document id
+ * names a file, an object id names a stroke. Keeping the string form here lets
+ * both callers reuse the monotonic-within-a-millisecond guarantee without one
+ * branding the other.
  *
  * @param options - The clock and, for a test, a random source.
- * @returns A function minting a fresh {@link ObjectId} per call.
+ * @returns A function minting a fresh ULID string per call.
  * @throws RangeError when the clock returns a value outside the ULID timestamp
  *   range or a non-integer; that is a wiring bug, and a truncated timestamp
  *   would make the sort order wrong rather than loudly broken.
  */
-export function createObjectIdFactory(options: ObjectIdFactoryOptions): () => ObjectId {
+export function createUlidFactory(options: UlidFactoryOptions): () => string {
   const { clock } = options;
   const random = options.random ?? ((): number => Math.random());
   /** The last id this factory minted, so a repeated millisecond still advances. */
   let lastMinted: string | undefined;
 
-  return (): ObjectId => {
+  return (): string => {
     const timeMs = clock();
     if (!Number.isInteger(timeMs) || timeMs < 0 || timeMs > MAX_TIMESTAMP_MS) {
       throw new RangeError(
@@ -92,8 +100,22 @@ export function createObjectIdFactory(options: ObjectIdFactoryOptions): () => Ob
     const id =
       lastMinted !== undefined && candidate <= lastMinted ? increment(lastMinted) : candidate;
     lastMinted = id;
-    return objectId(id);
+    return id;
   };
+}
+
+/**
+ * Builds an id factory minting time-sortable ULIDs for scene objects.
+ *
+ * @param options - The clock and, for a test, a random source.
+ * @returns A function minting a fresh {@link ObjectId} per call.
+ * @throws RangeError when the clock returns a value outside the ULID timestamp
+ *   range or a non-integer; that is a wiring bug, and a truncated timestamp
+ *   would make the sort order wrong rather than loudly broken.
+ */
+export function createObjectIdFactory(options: ObjectIdFactoryOptions): () => ObjectId {
+  const mint = createUlidFactory(options);
+  return (): ObjectId => objectId(mint());
 }
 
 /**

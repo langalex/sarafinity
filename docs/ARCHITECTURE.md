@@ -8,12 +8,13 @@ foundation (the `.srfn` codec, the journal, autosave, and the OPFS I/O worker).
 Modules listed in the plan's map (§4.1) but not described here do not exist yet.
 If this doc and the source disagree, the doc is wrong.
 
-## Status: M2 drawing + M4 persistence foundation
+## Status: M2 drawing + M4 persistence + gallery
 
-The pen draws end to end with a colour tray, and the document now survives a
-reload. Under the drawing layer sit a checksummed binary container, an autosave
-journal, and an OPFS worker; a stroke committed to the scene is appended to the
-file within the 400 ms debounce and replayed on the next open.
+The pen draws end to end with a colour tray, the document survives a reload, and
+several images now live side by side. Under the drawing layer sit a checksummed
+binary container, an autosave journal, and an OPFS worker; a stroke committed to
+the scene is appended to the file within the 400 ms debounce and replayed on the
+next open. A JSON sidecar catalogs the images for the gallery (ADR 0018).
 
 The repository contains the toolchain, the camera, tile math, a tile cache, a
 single rAF scheduler, the compositor, pointer/wheel input, a synthetic document
@@ -32,16 +33,20 @@ bench, and:
 - **ADR 0004** — dirty-tile invalidation: eager at the commit-time LOD and its
   cached ancestors, lazy elsewhere.
 - **`src/ui/`** — the colour tray (M2-11): the fixed palette as real buttons that
-  write the active tool's colour through `tool-settings`.
+  write the active tool's colour through `tool-settings`; the gallery screen and
+  its Images button (ADR 0018).
 - **ADR 0007** — the document canvas is paper white, so the plan's default black
   ink is visible on first launch.
 - **`src/persist/`** — the `.srfn` container codec (header, footer, manifest,
   bucketed objects, framed journal), a fuzz-tested parser, the lazy open index,
-  the autosave policy, a scene↔container bridge, the document file protocol, and
-  an OPFS I/O worker with validated messages.
+  the autosave policy, a scene↔container bridge, the document file protocol, an
+  OPFS I/O worker with validated messages, and the gallery catalog over that
+  client.
 - **ADR 0009** — the container's footer is fixed after the manifest and the
   journal appends to EOF, so a flush is one pure append and recovery is
   arithmetic rather than a scan of the file's tail.
+- **ADR 0018** — images are `.srfn` files; a JSON sidecar holds dates and
+  previews, and the gallery is a boot route. The file format is unchanged.
 
 **What draws today:** the default app is the pen on an empty canvas. A pointer
 drag commits a stroke, which invalidates its tiles and rasterizes into the shared
@@ -56,14 +61,17 @@ shades of that hue, with a recents row that appears once a shade has been used
 circle drawn at exactly the tool's width, colour, and opacity — and the pen
 presets for whichever tool is active, and persists per tool (M2-14). There is no
 opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
-are hidden until a triple-tap reveals both (ADR 0014).
-`?mode=bench` keeps the M1 synthetic-document bench for measuring composite
-cost.
+are hidden until a triple-tap reveals both (ADR 0014). The **Images** button
+top-right opens the gallery: previews with creation and last-access dates, sorted
+by last access, with Open, New image, and a two-step Delete. `?mode=bench` keeps
+the M1 synthetic-document bench for measuring composite cost.
 
-**Persistence:** on boot the app opens (or creates) a `.srfn` document in OPFS
-and attaches autosave. Every committed edit — a stroke, an erase, an undo, a
-redo — is journaled through the store's edit observer, appended within the
-debounce, and replayed on the next open, so a reload brings the ink back. What is
+**Persistence:** on boot the app opens the most recently accessed `.srfn`
+document in OPFS, or creates the legacy first one, and attaches autosave. Every
+committed edit — a stroke, an erase, an undo, a redo — is journaled through the
+store's edit observer, appended within the debounce, and replayed on the next
+open, so a reload brings the ink back. The gallery's catalog is metadata only:
+losing it costs dates and previews, never artwork. What is
 **not** built: pen presets' golden images (M2-10; the palette-to-pixels golden
 that M2-13 asks for exists and pins paint state, but no committed PNG raster and
 no Chromium harness for one), lazy per-bucket hydration into the live renderer
@@ -87,6 +95,10 @@ index.html
        ├─ src/app/app-boot.ts   shared scaffolding: camera, resize, scheduler, input host
        ├─ src/app/drawing-app.ts  the drawing variant: wires session + frame + input
        ├─ src/app/drawing.ts    the drawing session: scene, tool, commit path
+       ├─ src/app/document-boot.ts  pick a document: route id, last access, or first
+       ├─ src/app/document-session.ts  open/create + autosave for one file
+       ├─ src/app/drawing-persistence.ts  lifecycle flush + gallery preview capture
+       ├─ src/app/gallery-app.ts  the gallery route: catalog, cards, delete, new
        ├─ src/app/debug-chrome.ts  shared visibility of the HUD + Erase all (ADR 0014)
        ├─ src/app/erase-all.ts  whole-drawing clear as one undo entry (ADR 0011)
        ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
@@ -103,8 +115,9 @@ index.html
 
 `src/app/main.ts` is the only file allowed to import across module boundaries
 freely; nothing may import `app` (AGENTS.md §7). It owns the camera, builds the
-shared scaffolding via `app-boot.ts`, and picks one of two app variants — drawing
-(`drawing-app.ts`, default) or bench (`?mode=bench`, in `main.ts`).
+shared scaffolding via `app-boot.ts`, and picks the route: gallery
+(`?view=gallery`), drawing (`drawing-app.ts`, default), or bench (`?mode=bench`,
+in `main.ts`).
 
 `src/app/drawing.ts` is the seam where the modules meet. It is deliberately
 mechanical: every interesting rule lives in the module it belongs to, and this
@@ -162,6 +175,7 @@ path while the ops stay individually testable.
 | `stroke-path.ts` | cull a stroke to a tile, build its outline in tile-local units |
 | `tile-draw-plan.ts` | pure paint list: z-order, style batching, missing-style report |
 | `scene-rasterizer.ts` | the `Path2D` adapter that fills a draw plan into a tile |
+| `thumbnail.ts` | fit a whole drawing onto a gallery preview and paint it |
 | `overlay-stroke.ts` | the in-progress stroke on the overlay canvas |
 | `overlay-cursor.ts` | the eraser's radius ring, sized by its true world radius |
 
@@ -225,6 +239,11 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
   selection and state must never be signalled by colour alone (AGENTS.md §15).
   The pointer sets its position through the session; the frame body draws it, so
   input still never touches a canvas.
+- **A preview is not a tile.** `thumbnail.ts` fits the drawing's content bounds
+  into a padded 320×240 box and paints the same outlines and z-order as the tile
+  rasterizer, once, off the frame loop. It never asks the tile pipeline for a
+  viewport-shaped window: a preview must show the whole drawing, not the last
+  camera position.
 
 ### `src/render/scheduler.ts` — one loop, idle when nothing is dirty
 
@@ -366,6 +385,9 @@ The pieces and their responsibilities:
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
+| `gallery-button.ts` | the always-visible 48 pt Images button in the drawing chrome |
+| `gallery-screen.ts`, `gallery-card.ts` | the gallery route's DOM: header, status, card grid, dates, Open/New, and the card-local two-step delete |
+| `gallery-types.ts` | the gallery's view models and callbacks, shared by screen and cards |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
 it is static chrome, not reactive scene state, and keeping it out of any framework
@@ -394,10 +416,10 @@ readable on its own.
 
 ### `src/app/` — composition
 
-`main.ts` picks one of two variants: `createDrawingApp` (default) or
-`createBenchApp` (`?mode=bench`). Both share the camera, the tile cache, the
-renderer, the HUD, and the single scheduler; they differ only in what produces
-tiles.
+`main.ts` picks a route: the gallery (`?view=gallery`), `createDrawingApp`
+(default), or `createBenchApp` (`?mode=bench`). The two canvas variants share the
+camera, the tile cache, the renderer, the HUD, and the single scheduler; they
+differ only in what produces tiles.
 
 `drawing.ts` builds the drawing session and exposes the two things the app needs —
 a tool router for input and a `DrawingSession` for the frame body. Its rules:
@@ -457,6 +479,36 @@ tile or a ghost overlay reach the screen.
 
 Degradation ladder (plan §10.5) is not implemented yet; `?renderer=debug` and
 `?renderer=none` exist as diagnostic modes.
+
+### Gallery and document selection
+
+`main.ts` checks `?view=gallery` before it mounts the canvas shell. The drawing
+route boots `bootDocument`, which resolves the route's `?doc=` id, or the most
+recently accessed catalog row, or — on an empty directory — creates the legacy
+`default.srfn`. The catalog and the document share one `IoClient`, so recording
+the access and opening the file are ordered through the same worker; the access
+time is written only after the document attaches, and a caller-supplied client is
+left open on teardown.
+
+The gallery route is `app/gallery-app.ts` over `ui/gallery-screen.ts`. The
+controller owns the catalog and storage; the screen and its cards own only their
+view and armed-delete state and never import `persist` (AGENTS.md §7). Dates are
+formatted by `app/gallery-view.ts` with the browser's `Intl.DateTimeFormat`, so
+they follow the device locale and time zone; each label is a `<time datetime>`
+element carrying the machine-readable instant. Opening a card is a navigation to
+`?doc=<id>`; "New image" navigates to `?doc=<ulid>&new=1` rather than writing a
+file from the gallery. Delete removes the file first and the row second. The
+card asks for a second press, then re-asks in a modal `<dialog>`; only that
+dialog's **Delete image** button removes anything. While the inline confirmation
+is armed, only **Delete?** and **Cancel** are shown, so Open cannot be hit by
+mistake.
+
+Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
+for boot, flushes the journal, checks the service's `lastError` (a failed append
+resolves `flush()` rather than rejecting), and then renders and stores a preview.
+A failed flush navigates with `saveFailed=1` so the gallery can say the last
+changes may not have reached disk; a failed preview write is swallowed and leaves
+the previous preview in place.
 
 ### `src/scene/` — object model, ops, undo, pen geometry
 
@@ -544,6 +596,8 @@ that implements it.
 | `snapshot.ts` | the scene↔container bridge (only file that knows both worlds) |
 | `style-guard.ts` | "does this op need a checkpoint before it can be journaled?" |
 | `document-store.ts` | create / open / append / checkpoint over an `IoClient` |
+| `catalog.ts` | validate/serialize/sort the gallery sidecar; pure and bounded |
+| `catalog-store.ts` | discover `.srfn` files, merge rows, and stage/verify catalog writes |
 | `io/protocol.ts` | validated request/response unions shared by both sides |
 | `io/opfs-store.ts` | OPFS range reads and appends, one handle per document |
 | `io/handler.ts`, `io.worker.ts` | the worker: validate, dispatch, reply with the id |
@@ -610,6 +664,18 @@ Load-bearing rules:
   returns a typed `{ ok: false, code, detail }`; the client turns that into a
   `StorageAccessError`, the same type the OPFS layer throws, so the app has one
   error vocabulary.
+- **The files decide which images exist; the catalog decides how they look.**
+  `catalog-store.ts` lists `.srfn` files (excluding `catalog.json` and `.tmp`
+  staging files) and adopts a file with no row using "now" for both dates. A row
+  whose file is gone is hidden. A lost catalog therefore costs dates and
+  previews, never access to artwork.
+- **Catalog writes are staged and verified.** The new JSON goes to
+  `catalog.json.tmp`, is parsed back, then copied over the target and truncated to
+  the new length. A crash before the copy leaves the old catalog; a crash during
+  the copy is rebuilt by discovery. Read-modify-write sequences are serialized
+  within one `DocumentCatalog` because two touches in one frame would otherwise
+  share the `.tmp` name and lose an update. Cross-tab writes are still
+  last-writer-wins (the M4 locking gap).
 
 ## Dependency direction
 
@@ -718,6 +784,9 @@ Two directions are worth naming because they are one step away from a cycle:
 | **SoA** | Struct of arrays; geometry as parallel `Float32Array`s. |
 | **LSN** | Log sequence number; monotonic id for journal records. |
 | **Checkpoint** | Compacted rewrite of the document that truncates the journal. |
+| **Catalog** | The `catalog.json` sidecar: image dates and previews. Not part of `.srfn`, and rebuildable from the files. |
+| **Preview** | The 320×240 (at 2×) whole-drawing bitmap shown on a gallery card. |
+| **ULID** | 26-character time-sortable id used for document and stroke identity. |
 | **R1 / R2** | Reference iPads: M1/M2 Pro at 120 Hz; M1 Air at 60 Hz. |
 | **Golden test** | Pixel/PDF comparison against a reviewed reference artifact. |
 | **dpr** | Device pixel ratio. |

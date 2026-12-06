@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { attachDrawingPersistence } from './drawing-persistence.ts';
+import {
+  DEFAULT_STYLE_ID,
+  SceneStore,
+  StyleTable,
+  layerId,
+  objectId,
+  type PenStroke,
+} from '../scene/index.ts';
+import type { IoClient } from '../persist/index.ts';
+import type { WorldRect } from '../shared/index.ts';
+import {
+  CATALOG_FILE_NAME,
+  DocumentCatalog,
+  DocumentStore,
+  parseCatalog,
+} from '../persist/index.ts';
+
+/** The narrow I/O surface boot and the catalog use, memory-backed. */
+class MemoryIo implements IoClient {
+  readonly files = new Map<string, Uint8Array>();
+  /** File names whose next append rejects, to simulate a full disk. */
+  readonly failingAppends = new Set<string>();
+  disposed = false;
+
+  private bytes(name: string): Uint8Array {
+    const value = this.files.get(name);
+    if (value === undefined) {
+      throw new Error(`no file ${name}`);
+    }
+    return value;
+  }
+
+  async open(document: { name: string }): Promise<number> {
+    if (!this.files.has(document.name)) {
+      this.files.set(document.name, new Uint8Array(0));
+    }
+    return this.bytes(document.name).byteLength;
+  }
+
+  async read(document: { name: string }, offset: number, length: number): Promise<Uint8Array> {
+    return this.bytes(document.name).slice(offset, offset + length);
+  }
+
+  async append(document: { name: string }, bytes: Uint8Array): Promise<number> {
+    if (this.failingAppends.has(document.name)) {
+      throw new Error(`disk full writing ${document.name}`);
+    }
+    const current = this.files.get(document.name) ?? new Uint8Array(0);
+    const next = new Uint8Array(current.byteLength + bytes.byteLength);
+    next.set(current);
+    next.set(bytes, current.byteLength);
+    this.files.set(document.name, next);
+    return next.byteLength;
+  }
+
+  async writeAt(document: { name: string }, offset: number, bytes: Uint8Array): Promise<number> {
+    const current = (this.files.get(document.name) ?? new Uint8Array(0)).slice();
+    const next = new Uint8Array(Math.max(current.byteLength, offset + bytes.byteLength));
+    next.set(current);
+    next.set(bytes, offset);
+    this.files.set(document.name, next);
+    return next.byteLength;
+  }
+
+  async truncate(document: { name: string }, length: number): Promise<number> {
+    const next = new Uint8Array(length);
+    next.set((this.files.get(document.name) ?? new Uint8Array(0)).subarray(0, length));
+    this.files.set(document.name, next);
+    return next.byteLength;
+  }
+
+  async close(): Promise<void> {}
+
+  async exists(document: { name: string }): Promise<boolean> {
+    return this.files.has(document.name);
+  }
+
+  async delete(document: { name: string }): Promise<void> {
+    this.files.delete(document.name);
+  }
+
+  async list(): Promise<readonly string[]> {
+    return [...this.files.keys()];
+  }
+
+  async persist(): Promise<boolean> {
+    return true;
+  }
+
+  async estimate(): Promise<{ usageBytes: number; quotaBytes: number }> {
+    return { usageBytes: 0, quotaBytes: 0 };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+}
+
+const STYLE = {
+  colorHex: '#1A1A1A',
+  opacity: 1,
+  widthWorld: 3,
+  blend: 'source-over',
+  preset: 'ink',
+} as const;
+
+function scene(): {
+  readonly store: SceneStore;
+  readonly styles: StyleTable;
+  readonly invalidated: WorldRect[];
+  invalidateWorld(rect: WorldRect): void;
+} {
+  const store = new SceneStore();
+  const styles = new StyleTable();
+  styles.intern(STYLE);
+  const invalidated: WorldRect[] = [];
+  return {
+    store,
+    styles,
+    invalidated,
+    invalidateWorld: (rect) => {
+      invalidated.push(rect);
+    },
+  };
+}
+
+function stroke(id: string): PenStroke {
+  return {
+    kind: 'pen',
+    id: objectId(id),
+    layerId: layerId('base'),
+    z: 0,
+    bbox: { minXWorld: 0, minYWorld: 0, maxXWorld: 10, maxYWorld: 10 },
+    styleId: DEFAULT_STYLE_ID,
+    seed: 0,
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([0, 10]),
+      ys: new Float32Array([0, 10]),
+      pressure: null,
+    },
+  };
+}
+
+/** Creates a real document and its catalog row, so boot can select it. */
+async function seedDocument(io: MemoryIo, id: string): Promise<void> {
+  const store = new SceneStore();
+  const styles = new StyleTable();
+  styles.intern(STYLE);
+  const name = `${id}.srfn`;
+  await DocumentStore.create({ io, documentId: id, name, store, styles });
+  await new DocumentCatalog({ io, now: () => 1 }).create({ id, name, createdAtMs: 1 });
+}
+
+function readCatalog(io: MemoryIo) {
+  const bytes = io.files.get(CATALOG_FILE_NAME);
+  if (bytes === undefined) {
+    return [];
+  }
+  return parseCatalog(bytes)?.documents ?? [];
+}
+
+describe('attachDrawingPersistence', () => {
+  it('opens the requested document and stores a preview before the gallery', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    const frames: number[] = [];
+    let renders = 0;
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => frames.push(1) },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => {
+        renders += 1;
+        return 'data:image/jpeg;base64,PREVIEW';
+      },
+    });
+
+    expect(await handle.prepareForGallery()).toBe(true);
+
+    expect(frames).toHaveLength(1);
+    expect(renders).toBe(1);
+    const row = readCatalog(io).find((entry) => entry.id === 'doc-a');
+    expect(row?.previewDataUrl).toBe('data:image/jpeg;base64,PREVIEW');
+    expect(row?.lastAccessedAtMs).toBe(500);
+    handle.dispose();
+  });
+
+  it('keeps the previous preview when rendering fails and still allows navigation', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    await new DocumentCatalog({ io, now: () => 2 }).setPreview(
+      'doc-a',
+      'data:image/jpeg;base64,OLD',
+    );
+    const drawing = scene();
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => {
+        throw new Error('no 2d context');
+      },
+    });
+
+    expect(await handle.prepareForGallery()).toBe(true);
+
+    expect(readCatalog(io)[0]?.previewDataUrl).toBe('data:image/jpeg;base64,OLD');
+    handle.dispose();
+  });
+
+  it('reports a failed journal flush and leaves the preview untouched', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    let renders = 0;
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => {
+        renders += 1;
+        return 'data:image/jpeg;base64,FIRST';
+      },
+    });
+
+    expect(await handle.prepareForGallery()).toBe(true);
+    drawing.store.add(stroke('after-first-save'));
+    io.failingAppends.add('doc-a.srfn');
+
+    expect(await handle.prepareForGallery()).toBe(false);
+
+    expect(renders).toBe(1);
+    expect(readCatalog(io)[0]?.previewDataUrl).toBe('data:image/jpeg;base64,FIRST');
+    handle.dispose();
+  });
+
+  it('surfaces the loaded content footprint for rasterization', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+
+    await handle.prepareForGallery();
+
+    expect(drawing.invalidated).toHaveLength(1);
+    handle.dispose();
+  });
+
+  it('leaves a caller-supplied I/O client open when disposed', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+    await handle.prepareForGallery();
+
+    handle.dispose();
+
+    expect(io.disposed).toBe(false);
+  });
+});

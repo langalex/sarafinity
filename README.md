@@ -1,7 +1,7 @@
 # Sarafinity
 
 A local-first infinite-canvas drawing app for iPad. No accounts, no sync — the
-document lives on the device.
+drawings live on the device.
 
 ## Quickstart
 
@@ -12,6 +12,18 @@ npm run dev          # http://localhost:5175
 
 Node ≥ 26. Exact toolchain commands and flags: [docs/TOOLING.md](docs/TOOLING.md).
 The architecture the code implements today: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Images and the gallery
+
+The app keeps several drawings. **Images** (top-right of the canvas) opens a
+gallery of previews, ordered by the most recently opened, with each image's
+creation and last-access date. **Open** loads one; **New image** starts a blank
+one. Deleting asks for a second press before the file is removed.
+
+The first image on a device is the legacy `default.srfn`. Later images use a
+ULID file name. The `.srfn` artwork is the source of truth; the gallery's
+`catalog.json` only holds dates and previews, so losing it costs
+metadata rather than drawings (ADR 0018).
 
 ## The performance HUD
 

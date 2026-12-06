@@ -394,3 +394,53 @@ describe('SceneStore.takeDirty', () => {
     expect(store.takeDirty()).toEqual(BBOX);
   });
 });
+
+describe('SceneStore.contentBounds', () => {
+  it('is undefined for an empty scene', () => {
+    expect(new SceneStore().contentBounds()).toBeUndefined();
+  });
+
+  it('unions every object bbox', () => {
+    const store = new SceneStore();
+    store.add(stroke('a', { bbox: { minXWorld: -10, minYWorld: -5, maxXWorld: 0, maxYWorld: 5 } }));
+    store.add(
+      stroke('b', { bbox: { minXWorld: 20, minYWorld: 10, maxXWorld: 40, maxYWorld: 30 } }),
+    );
+
+    expect(store.contentBounds()).toEqual({
+      minXWorld: -10,
+      minYWorld: -5,
+      maxXWorld: 40,
+      maxYWorld: 30,
+    });
+  });
+
+  it('shrinks when the outermost object is removed', () => {
+    const store = new SceneStore();
+    store.add(stroke('inner'));
+    store.add(
+      stroke('outer', { bbox: { minXWorld: 100, minYWorld: 100, maxXWorld: 110, maxYWorld: 110 } }),
+    );
+
+    store.remove(objectId('outer'));
+
+    expect(store.contentBounds()).toEqual(BBOX);
+  });
+});
+
+describe('SceneStore.allObjects', () => {
+  it('returns every object in the store', () => {
+    const store = new SceneStore();
+    store.add(stroke('a'));
+    store.add(stroke('b'));
+    expect(store.allObjects().map((object) => object.id)).toEqual(['a', 'b']);
+  });
+
+  it('returns a fresh snapshot rather than the store state', () => {
+    const store = new SceneStore();
+    store.add(stroke('a'));
+    const objects = store.allObjects();
+    expect(store.allObjects()).not.toBe(objects);
+    expect(store.count()).toBe(1);
+  });
+});

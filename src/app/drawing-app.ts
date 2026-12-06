@@ -31,6 +31,7 @@ import {
 import {
   mountColourControls,
   mountEraseAllButton,
+  mountGalleryButton,
   mountHistoryBar,
   mountToolSettingsBar,
   type EraseAllControls,
@@ -54,8 +55,7 @@ import {
   type AppState,
 } from './app-boot.ts';
 import { createDrawingSession, type DrawingSession } from './drawing.ts';
-import { attachDocument } from './document-session.ts';
-import type { Persistence } from './persistence.ts';
+import { attachDrawingPersistence, type DrawingPersistenceHandle } from './drawing-persistence.ts';
 import { createFrameBody } from './frame.ts';
 import type { DebugChrome } from './debug-chrome.ts';
 import type { App } from './main.ts';
@@ -63,15 +63,22 @@ import type { App } from './main.ts';
 /** Main-thread milliseconds per frame the pan fill may use (plan §5.4). */
 const RASTER_BUDGET_MS = 4;
 
+/** The route's choice of document, carried from `main.ts`. */
+export interface DrawingRoute {
+  readonly requestedDocumentId?: string;
+  readonly createNew?: boolean;
+}
+
 /**
  * Builds the drawing app.
  *
  * @param pieces - Shared scaffolding: shell, contexts, camera, cache, renderer.
+ * @param route - The `?doc=` selection, when the URL names one.
  * @returns The app, with input wired to the pen and the frame body to the scene.
  * @throws Error when the overlay context is unavailable.
  */
-export function createDrawingApp(pieces: AppPieces): App {
-  const { shell, sceneCtx, state, cache, renderer, hud, scheduler } = pieces;
+export function createDrawingApp(pieces: AppPieces, route: DrawingRoute = {}): App {
+  const { shell, state, cache, renderer, hud, scheduler } = pieces;
   const overlayCtx = getOverlayContext(shell);
   const settings = createSettingsStore();
   const drawing = createSession({ state, cache, scheduler, settings });
@@ -82,31 +89,26 @@ export function createDrawingApp(pieces: AppPieces): App {
     createToolSink(drawing, state),
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
+  const persistence = attachDrawingPersistence({
+    drawing,
+    scheduler,
+    ...(route.requestedDocumentId === undefined
+      ? {}
+      : { requestedDocumentId: route.requestedDocumentId }),
+    ...(route.createNew === true ? { createNew: true } : {}),
+  });
   const ui = mountDrawingUi({
     root: shell.root,
     drawing,
     settings,
     state,
     debugChrome: pieces.debugChrome,
+    onOpenGallery: () => {
+      void openGallery(persistence);
+    },
   });
-  const persistence = attachPersistence({ drawing, scheduler });
 
-  scheduler.setFrameHandler(
-    createFrameBody({
-      state,
-      cache,
-      hud,
-      renderer,
-      sceneCtx,
-      scheduler,
-      ensureVisibleTiles,
-      drawing,
-      overlayCtx,
-      // Autosave is polled at the end of the frame; a write it starts runs in the
-      // worker and never blocks the frame (plan §9.4).
-      pollPersistence: () => persistence?.poll(),
-    }),
-  );
+  startFrameLoop({ pieces, drawing, overlayCtx, ensureVisibleTiles, persistence });
 
   return {
     scheduler,
@@ -116,7 +118,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     renderer,
     debugChrome: pieces.debugChrome,
     detachUi: () => {
-      persistence?.dispose();
+      persistence.dispose();
       ui.dispose();
     },
     detachResize: listenForResize(() => {
@@ -125,6 +127,50 @@ export function createDrawingApp(pieces: AppPieces): App {
       scheduler.requestFrame();
     }, scheduler),
   };
+}
+
+/** The collaborators the frame body needs from `createDrawingApp`. */
+interface FrameWiring {
+  readonly pieces: AppPieces;
+  readonly drawing: DrawingSession;
+  readonly overlayCtx: CanvasRenderingContext2D;
+  readonly ensureVisibleTiles: () => void;
+  readonly persistence: DrawingPersistenceHandle;
+}
+
+/** Installs the one rAF frame body (AGENTS.md §10). */
+function startFrameLoop(wiring: FrameWiring): void {
+  const { sceneCtx, state, cache, renderer, hud, scheduler } = wiring.pieces;
+  scheduler.setFrameHandler(
+    createFrameBody({
+      state,
+      cache,
+      hud,
+      renderer,
+      sceneCtx,
+      scheduler,
+      ensureVisibleTiles: wiring.ensureVisibleTiles,
+      drawing: wiring.drawing,
+      overlayCtx: wiring.overlayCtx,
+      // Autosave is polled at the end of the frame; a write it starts runs in the
+      // worker and never blocks the frame (plan §9.4).
+      pollPersistence: () => wiring.persistence.poll(),
+    }),
+  );
+}
+
+/**
+ * Flushes the drawing and navigates to the gallery.
+ *
+ * The save result chooses the URL: a failed flush opens the gallery with a
+ * warning, because the alternative — staying on the canvas silently — would hide
+ * that the last edit may not reach disk.
+ *
+ * @param persistence - The live persistence handle.
+ */
+async function openGallery(persistence: DrawingPersistenceHandle): Promise<void> {
+  const saved = await persistence.prepareForGallery();
+  window.location.assign(saved ? '?view=gallery' : '?view=gallery&saveFailed=1');
 }
 
 /** The chrome the drawing app mounts, bundled so teardown removes all of it. */
@@ -152,6 +198,7 @@ function mountDrawingUi(options: {
   readonly settings: ToolSettingsStore;
   readonly state: AppState;
   readonly debugChrome: DebugChrome;
+  readonly onOpenGallery: () => void;
 }): DrawingUi {
   const { root, drawing, settings, state, debugChrome } = options;
   const colourControls = mountColourControls({ parent: root, settings });
@@ -164,9 +211,11 @@ function mountDrawingUi(options: {
     parent: root,
     controls: createEraseAllControls(drawing),
   });
+  const gallery = mountGalleryButton({ parent: root, onActivate: options.onOpenGallery });
   debugChrome.register(eraseAll);
   return {
     dispose(): void {
+      gallery.dispose();
       eraseAll.dispose();
       history.dispose();
       settingsBar.dispose();
@@ -224,81 +273,6 @@ function createEraseAllControls(drawing: DrawingSession): EraseAllControls {
     },
     subscribe: (listener) => drawing.subscribeEdits(listener),
   };
-}
-
-/**
- * Opens or creates the document and attaches autosave, off the boot path.
- *
- * Boot must not await storage: the canvas is interactive immediately and
- * persistence attaches when the worker and the file are ready. A failed attach
- * (no worker, blocked OPFS) leaves the session running without autosave, which
- * is a capability gap rather than a crash; the returned handle is `undefined`
- * and the app simply keeps working in an unsaved session.
- *
- * The lifecycle flush is registered here because this is where the persistence
- * handle exists: `visibilitychange → hidden` and `pagehide` are the mobile-safe
- * save points (plan §9.8; `beforeunload` is deliberately not used).
- */
-function attachPersistence(options: {
-  readonly drawing: DrawingSession;
-  readonly scheduler: FrameScheduler;
-}): DrawingPersistenceHandle | undefined {
-  const { drawing, scheduler } = options;
-  let persistence: Persistence | undefined;
-  let disposed = false;
-
-  void attachDocument({
-    store: drawing.store,
-    styles: drawing.styles,
-    now: () => performance.now(),
-    onLoaded: (_objects, dirtyWorld) => {
-      // Loaded strokes are new scene content the commit path never saw: queue the
-      // tiles they occupy (and the ancestors a fallback may composite), or the
-      // screen stays blank despite a populated store.
-      drawing.invalidateWorld(dirtyWorld);
-    },
-  }).then((attached) => {
-    if (attached === undefined) {
-      return;
-    }
-    if (disposed) {
-      attached.dispose();
-      return;
-    }
-    persistence = attached.persistence;
-    // The first edit after a load is where the journal resumes; ask for a frame
-    // so anything queued above is drained even if nothing else woke the loop.
-    scheduler.requestFrame();
-  });
-
-  const flush = (): void => {
-    void persistence?.flush();
-  };
-  const onVisibility = (): void => {
-    if (document.visibilityState === 'hidden') {
-      flush();
-    }
-  };
-  document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', flush);
-
-  return {
-    poll: () => persistence?.poll() ?? 0,
-    dispose: () => {
-      disposed = true;
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flush);
-      // A last flush on teardown catches an edit made since the debounce fired.
-      flush();
-      persistence?.dispose();
-    },
-  };
-}
-
-/** The app's view of persistence: poll from the frame, dispose on teardown. */
-interface DrawingPersistenceHandle {
-  poll(): number;
-  dispose(): void;
 }
 
 /**

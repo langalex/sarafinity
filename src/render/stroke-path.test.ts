@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { PenStroke } from '../scene/index.ts';
 import { buildPenStroke, layerId, objectId } from '../scene/index.ts';
 import { tileWorldRect, type TileKey } from './tile-key.ts';
-import { cullToTile, outlineInTileSpace } from './stroke-path.ts';
+import { cullToTile, outlineInTileSpace, type OutlineStyle } from './stroke-path.ts';
 
 function stroke(overrides: Partial<PenStroke> = {}): PenStroke {
   return {
@@ -22,6 +22,10 @@ function stroke(overrides: Partial<PenStroke> = {}): PenStroke {
     },
     ...overrides,
   };
+}
+
+function ink(widthWorld: number): OutlineStyle {
+  return { widthWorld, preset: 'ink' };
 }
 
 /** Tile (0,0,lod 0) covers world [0,512)². */
@@ -85,7 +89,7 @@ describe('outlineInTileSpace', () => {
       },
     });
     const tile: TileKey = { i: 1_000_000, j: 1_000_000, lod: 9 };
-    const outline = outlineInTileSpace(far, 2, tile);
+    const outline = outlineInTileSpace(far, ink(2), tile);
     // Every coordinate is now within two tile spans of the origin, i.e. tiny.
     // The stroke runs from the tile origin to one span away (the endpoint at
     // local x = 1) and the round cap bulges half a width further (another 1), so
@@ -120,7 +124,7 @@ describe('outlineInTileSpace', () => {
       ],
     );
     const tile: TileKey = { i: 128_000_000, j: 128_000_000, lod: 16 };
-    const outline = outlineInTileSpace(built, 2 / zoom, tile);
+    const outline = outlineInTileSpace(built, ink(2 / zoom), tile);
     expect(outline.length).toBeGreaterThan(6);
     const xs = outline.filter((_value, index) => index % 2 === 0);
     const span = Math.max(...xs) - Math.min(...xs);
@@ -165,8 +169,8 @@ describe('outlineInTileSpace', () => {
     const far = buildAt(1_000_000, 1_000_000);
     // Rasterize each into the tile whose origin *is* the stroke's start, so both
     // outlines are expressed relative to their own first point.
-    const nearOutline = outlineInTileSpace(near, 8 * worldPerPx, { i: 0, j: 0, lod: 15 });
-    const farOutline = outlineInTileSpace(far, 8 * worldPerPx, {
+    const nearOutline = outlineInTileSpace(near, ink(8 * worldPerPx), { i: 0, j: 0, lod: 15 });
+    const farOutline = outlineInTileSpace(far, ink(8 * worldPerPx), {
       i: 64_000_000,
       j: 64_000_000,
       lod: 15,
@@ -188,7 +192,7 @@ describe('outlineInTileSpace', () => {
   });
 
   it('returns an even-length polygon closed on its first vertex', () => {
-    const outline = outlineInTileSpace(stroke(), 4, tile0);
+    const outline = outlineInTileSpace(stroke(), ink(4), tile0);
     expect(outline.length % 2).toBe(0);
     expect(outline[0]).toBeCloseTo(outline[outline.length - 2] ?? Number.NaN, 6);
     expect(outline[1]).toBeCloseTo(outline[outline.length - 1] ?? Number.NaN, 6);
@@ -204,8 +208,8 @@ describe('outlineInTileSpace', () => {
         pressure: null,
       },
     });
-    const narrow = outlineInTileSpace(line, 2, tile0);
-    const wide = outlineInTileSpace(line, 16, tile0);
+    const narrow = outlineInTileSpace(line, ink(2), tile0);
+    const wide = outlineInTileSpace(line, ink(16), tile0);
     expect(wide.length).toBeGreaterThan(0);
     expect(extent(wide)).toBeGreaterThan(extent(narrow));
   });
@@ -219,7 +223,7 @@ describe('outlineInTileSpace', () => {
         pressure: new Float32Array([1, 0.5, 0.1]),
       },
     });
-    const outline = outlineInTileSpace(tapered, 20, tile0);
+    const outline = outlineInTileSpace(tapered, ink(20), tile0);
     // Measure the rim away from the round caps, which sweep every y through
     // zero and would mask the taper.
     const rimHalfWidth = (xPx: number): number => {
@@ -233,11 +237,12 @@ describe('outlineInTileSpace', () => {
       }
       return widest;
     };
-    // Pressure 1 gives half-width 10; pressure 0.1 sits on the outline's 0.15
-    // floor, half-width 1.5. A uniform outline would measure the same at both.
+    // Pressure 1 gives half-width 10; pressure 0.1 sits on the ink preset's
+    // 0.35 floor, half-width 3.5. A uniform outline would measure the same at
+    // both ends.
     expect(rimHalfWidth(0)).toBeGreaterThan(8);
-    expect(rimHalfWidth(100)).toBeGreaterThan(1);
-    expect(rimHalfWidth(100)).toBeLessThan(3);
+    expect(rimHalfWidth(100)).toBeGreaterThan(3);
+    expect(rimHalfWidth(100)).toBeLessThan(4);
   });
 
   it('returns an empty polygon for geometry with fewer than two points', () => {
@@ -249,7 +254,7 @@ describe('outlineInTileSpace', () => {
         pressure: null,
       },
     });
-    expect(outlineInTileSpace(dot, 4, tile0)).toEqual([]);
+    expect(outlineInTileSpace(dot, ink(4), tile0)).toEqual([]);
   });
 
   it('never produces a non-finite coordinate for any finite geometry', () => {
@@ -267,7 +272,7 @@ describe('outlineInTileSpace', () => {
           const ys = new Float32Array(pairs.filter((_v, i) => i % 2 === 1));
           const outline = outlineInTileSpace(
             stroke({ geometry: { origin: { xWorld: 0, yWorld: 0 }, xs, ys, pressure: null } }),
-            widthWorld,
+            ink(widthWorld),
             tile0,
           );
           if (outline.length > 0) {

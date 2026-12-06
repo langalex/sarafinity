@@ -30,7 +30,7 @@ import {
 } from '../persist/index.ts';
 import { createPersistence, type Persistence } from './persistence.ts';
 
-/** The one document a build of the app works with. */
+/** The legacy first image's id; a fresh install still creates this document. */
 export const DEFAULT_DOCUMENT_ID = 'sarafinity-default';
 /** Its file name in app storage. */
 export const DEFAULT_DOCUMENT_NAME = 'default.srfn';
@@ -40,7 +40,7 @@ export interface AttachedDocument {
   readonly persistence: Persistence;
   /** Edits recovered on open; surface once via the persistence handle. */
   readonly recoveredEdits: number;
-  /** Detaches autosave and closes the worker. */
+  /** Detaches autosave and stops a worker this call started. */
   dispose(): void;
 }
 
@@ -62,15 +62,16 @@ export interface AttachDocumentOptions {
 }
 
 /**
- * Creates or opens the default document and attaches autosave.
+ * Creates or opens the selected document and attaches autosave.
  *
- * @param options - The live store, styles, clock, and optional overrides.
+ * @param options - The live store, styles, clock, and identity/file overrides.
  * @returns The attachment, or `undefined` when storage is unavailable.
  */
 export async function attachDocument(
   options: AttachDocumentOptions,
 ): Promise<AttachedDocument | undefined> {
   const { store, styles, now } = options;
+  const ownsIo = options.io === undefined;
   const io = options.io ?? startIoWorker();
   if (io === undefined) {
     return undefined;
@@ -97,7 +98,11 @@ export async function attachDocument(
     recoveredEdits: opened.recoveredEdits,
     dispose: () => {
       persistence.dispose();
-      io.dispose();
+      // A client the caller passed in is shared with the catalog or another
+      // subsystem; only a worker this call started is ours to stop.
+      if (ownsIo) {
+        io.dispose();
+      }
     },
   };
 }
@@ -154,7 +159,10 @@ async function openOrCreate(options: {
   // loaded ink rasterizes. Discarding it here would leave the store populated
   // but the screen blank until an unrelated edit happened to dirty the region —
   // the failure the reload e2e caught.
-  const document = DocumentStore.attach(io, name, documentId, opened.lastAppliedLsn);
+  // The file's manifest is the document's identity, not the catalog key or the
+  // file name. A legacy file adopted under a derived catalog id must keep the id
+  // it was written with; a later checkpoint would otherwise silently rename it.
+  const document = DocumentStore.attach(io, name, opened.parsed.documentId, opened.lastAppliedLsn);
   // A file written by an older format version is migrated before autosave
   // attaches (ADR 0012). The journal writer always emits the current version, so
   // appending to a v1 file would leave records the v1 header cannot describe;

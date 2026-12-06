@@ -44,6 +44,7 @@ import {
   type AppState,
 } from './app-boot.ts';
 import { createDrawingApp } from './drawing-app.ts';
+import { createGalleryApp } from './gallery-app.ts';
 
 /** Tile cache budget: plan §5.3 default, to be validated against M0-7's ceiling. */
 const TILE_CACHE_BYTES = 64 * 1024 * 1024;
@@ -95,12 +96,19 @@ export function boot(): () => void {
   if (root === null) {
     throw new Error('bootstrap: #app element is missing from index.html');
   }
+  const params = new URLSearchParams(location.search);
+  if (params.get('view') === 'gallery') {
+    const gallery = createGalleryApp({ root });
+    return () => {
+      gallery.dispose();
+    };
+  }
   const shell = mountShell(root);
   const sceneCtx = shell.sceneCanvas.getContext('2d');
   if (sceneCtx === null) {
     throw new Error('bootstrap: 2d context unavailable');
   }
-  const app = createApp(shell, sceneCtx, new URLSearchParams(location.search));
+  const app = createApp(shell, sceneCtx, params);
   // The touch path to the debug chrome for an installed iPad, where `?hud=1` is
   // unreachable (plan §10.1). Attached here, not in the app variants, because it
   // toggles chrome both variants share. The drawing app registers "Erase all"
@@ -145,7 +153,21 @@ function createApp(
     scheduler: createScheduler(),
     debugChrome,
   };
-  return params.get('mode') === 'bench' ? createBenchApp(pieces) : createDrawingApp(pieces);
+  return params.get('mode') === 'bench'
+    ? createBenchApp(pieces)
+    : createDrawingApp(pieces, routeOf(params));
+}
+
+/** Extracts the `?doc=`/`?new=` document selection from the URL. */
+function routeOf(params: URLSearchParams): {
+  readonly requestedDocumentId?: string;
+  readonly createNew?: boolean;
+} {
+  const requestedDocumentId = params.get('doc');
+  return {
+    ...(requestedDocumentId === null ? {} : { requestedDocumentId }),
+    ...(params.get('new') === '1' ? { createNew: true } : {}),
+  };
 }
 
 /**
