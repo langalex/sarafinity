@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { PEN_PRESETS, type PenPresetId } from '../scene/index.ts';
-import { ICON_VIEW_BOX, hasPresetIcon, presetIconMarkup } from './tool-preset-icon.ts';
+import { ICON_PX, ICON_VIEW_BOX, hasPresetIcon, presetIconMarkup } from './tool-preset-icon.ts';
 
 /**
- * The preset buttons show a glyph instead of a word (M2-14). The accessibility
- * contract is what these tests pin: a glyph is decoration, the button's accessible
- * name comes from its `aria-label`, and the selected state is still `aria-pressed`
- * — never colour or a shape alone (plan §7.6, AGENTS.md §15).
+ * The preset buttons show a glyph instead of a word (M2-14). The glyphs are
+ * vendored third-party icons (`icons/`, ADR 0019), so these tests pin three
+ * things: the accessibility contract (decoration, named by the button), that the
+ * vendored artwork is faithfully reproduced (no path was dropped in transcription),
+ * and that both icon families — Lucide's stroked 24-grid and Phosphor's filled
+ * 256-grid — are normalised into the same render path.
  */
 
 const PRESET_IDS: readonly PenPresetId[] = ['ink', 'pencil', 'marker', 'nib'];
@@ -29,49 +31,51 @@ describe('presetIconMarkup', () => {
   });
 
   it('draws each preset with a distinct glyph, so no two buttons look identical', () => {
-    // A glyph per preset is the whole point of the change; two buttons sharing an
-    // outline would be a copy-paste defect the e2e screenshot would also catch.
     const markup = PRESET_IDS.map((id) => presetIconMarkup(id, {}).markup);
     expect(new Set(markup).size).toBe(PRESET_IDS.length);
   });
 
-  it('takes its stroke colour from the caller, so the glyph follows the bar’s palette', () => {
-    expect(presetIconMarkup('nib', { color: '#ff8800' }).markup).toContain('stroke="#ff8800"');
+  it('paints the nib glyph in the caller’s colour as a fill, since it is a solid nib', () => {
+    // Phosphor's pen-nib is a filled silhouette, so colour goes on `fill`; a
+    // stroked glyph would need `stroke`. The normaliser must pick the right one
+    // or the nib renders as a hollow outline or not at all.
+    expect(presetIconMarkup('nib', { color: '#ff8800' }).markup).toContain('fill="#ff8800"');
+  });
+
+  it('paints the stroked glyphs in the caller’s colour on their stroke', () => {
+    expect(presetIconMarkup('marker', { color: '#ff8800' }).markup).toContain('stroke="#ff8800"');
   });
 
   it('defaults to currentColor, so the glyph tracks the button’s pressed-state colour', () => {
     expect(presetIconMarkup('marker', {}).markup).toContain('stroke="currentColor"');
+    expect(presetIconMarkup('nib', {}).markup).toContain('fill="currentColor"');
   });
 
-  it('uses a 24×24 box at a fixed size so a 48 pt button can centre it', () => {
-    const { markup } = presetIconMarkup('marker', {});
+  it('renders every glyph in the same 24×24 box at a fixed size, whatever its source', () => {
+    // The nib comes from a 256-grid and the rest from a 24-grid; the button must
+    // not care. Both are scaled into the one box the CSS centres.
     expect(ICON_VIEW_BOX).toBe('0 0 24 24');
-    expect(markup).toContain('width="24"');
-    expect(markup).toContain('height="24"');
-    expect(markup).toContain('viewBox="0 0 24 24"');
-  });
-
-  it('draws the nib glyph with two visibly different stroke widths, thin and thick', () => {
-    const widths = [...presetIconMarkup('nib', {}).markup.matchAll(/stroke-width="([\d.]+)"/g)].map(
-      (match) => Number(match[1]),
-    );
-    expect(Math.max(...widths)).toBeGreaterThan(2 * Math.min(...widths));
-  });
-
-  it('carries stroke and size as presentation attributes, not CSS', () => {
-    // CSS from a stylesheet outranks presentation attributes (`stroke="…"` on the
-    // element), and a glyph that relies on them renders invisible under any
-    // `svg { stroke: none }` reset. Presentation attributes are the element's
-    // *own* CSS and sit above inherited values, so they survive a reset either
-    // way — this pins that the glyph is authored that way.
     for (const id of PRESET_IDS) {
       const { markup } = presetIconMarkup(id, {});
-      expect(markup, `${id} glyph is not 24 px`).toContain('width="24"');
-      for (const match of markup.matchAll(/<path [^>]*>/g)) {
-        const tag = match[0];
-        expect(tag, `${id} path has no stroke size`).toMatch(/stroke-width="[\d.]+"/);
-        expect(tag, `${id} path has no stroke colour`).toContain('stroke="');
-      }
+      expect(markup, `${id} has the wrong view box`).toContain('viewBox="0 0 24 24"');
+      expect(markup, `${id} has the wrong width`).toContain(`width="${String(ICON_PX)}"`);
+      expect(markup, `${id} has the wrong height`).toContain(`height="${String(ICON_PX)}"`);
+    }
+  });
+
+  it('reproduces every path of the vendored artwork', () => {
+    // Transcription guard: the vendored files are the source of truth, and each
+    // one's path count is small and stable. A dropped `<path>` would still look
+    // like an icon, so the count is asserted per preset.
+    const expectedPathCounts: Readonly<Record<PenPresetId, number>> = {
+      ink: 1,
+      pencil: 2,
+      marker: 2,
+      nib: 1,
+    };
+    for (const id of PRESET_IDS) {
+      const paths = presetIconMarkup(id, {}).markup.match(/<path /g) ?? [];
+      expect(paths.length, `${id} lost a path in transcription`).toBe(expectedPathCounts[id]);
     }
   });
 });

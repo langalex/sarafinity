@@ -29,16 +29,20 @@ test('the preset buttons are icon-only but keep their accessible names', async (
       width: node.getBoundingClientRect().width,
       height: node.getBoundingClientRect().height,
       isSvg: node instanceof SVGElement && node.namespaceURI === 'http://www.w3.org/2000/svg',
-      strokes: Array.from(node.querySelectorAll('path')).map(
-        (path) => getComputedStyle(path).stroke,
-      ),
+      // Each path is painted somehow: stroked (Lucide) or filled (the Phosphor
+      // nib). A path with both `none` is invisible ink.
+      paths: Array.from(node.querySelectorAll('path')).map((path) => {
+        const style = getComputedStyle(path);
+        return { stroke: style.stroke, fill: style.fill };
+      }),
     }));
     expect(glyph.isSvg, `${name} glyph is not in the SVG namespace`).toBe(true);
     expect(glyph.width, `${name} glyph has no width`).toBeGreaterThan(0);
     expect(glyph.height, `${name} glyph has no height`).toBeGreaterThan(0);
-    expect(glyph.strokes.length, `${name} glyph has no paths`).toBeGreaterThan(0);
-    for (const stroke of glyph.strokes) {
-      expect(stroke, `${name} glyph path is not stroked`).not.toBe('none');
+    expect(glyph.paths.length, `${name} glyph has no paths`).toBeGreaterThan(0);
+    for (const path of glyph.paths) {
+      const painted = path.stroke !== 'none' || path.fill !== 'none';
+      expect(painted, `${name} glyph path is neither stroked nor filled`).toBe(true);
     }
     // The target stays large enough to tap (48 pt, AGENTS.md §15).
     const box = await button.boundingBox();
