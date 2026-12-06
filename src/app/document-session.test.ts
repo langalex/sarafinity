@@ -32,6 +32,7 @@ function stroke(id: string): PenStroke {
 
 class MemoryIo implements IoClient {
   readonly files = new Map<string, Uint8Array>();
+  disposed = false;
 
   private file(name: string): Uint8Array {
     const bytes = this.files.get(name);
@@ -82,7 +83,9 @@ class MemoryIo implements IoClient {
   async estimate(): Promise<{ usageBytes: number; quotaBytes: number }> {
     return { usageBytes: 0, quotaBytes: 0 };
   }
-  dispose(): void {}
+  dispose(): void {
+    this.disposed = true;
+  }
 }
 
 function scene(): { store: SceneStore; styles: StyleTable } {
@@ -105,6 +108,52 @@ describe('attachDocument', () => {
     const attached = await attachDocument({ io, store, styles, now: () => 0 });
     expect(attached).toBeDefined();
     expect(io.files.has('default.srfn')).toBe(true);
+    attached?.dispose();
+  });
+
+  it('leaves a caller-supplied I/O client open so the app can share it', async () => {
+    const io = new MemoryIo();
+    const { store, styles } = scene();
+    const attached = await attachDocument({ io, store, styles, now: () => 0 });
+
+    attached?.dispose();
+
+    expect(io.disposed).toBe(false);
+  });
+
+  it('keeps the manifest document id when the caller labels the file differently', async () => {
+    const io = new MemoryIo();
+    const { store, styles } = scene();
+    await DocumentStore.create({
+      io,
+      documentId: 'file-id',
+      name: 'default.srfn',
+      store: new SceneStore(),
+      styles,
+    });
+
+    const attached = await attachDocument({
+      io,
+      store,
+      styles,
+      now: () => 0,
+      documentId: 'catalog-id',
+    });
+    const secondStyle = styles.intern({
+      colorHex: '#AA0000',
+      opacity: 1,
+      widthWorld: 3,
+      blend: 'source-over',
+      preset: 'ink',
+    });
+    store.add({ ...stroke('later'), styleId: secondStyle });
+    await attached?.persistence.flush();
+
+    const bytes = io.files.get('default.srfn');
+    if (bytes === undefined) {
+      throw new Error('document file missing');
+    }
+    expect(parseContainer(bytes).documentId).toBe('file-id');
     attached?.dispose();
   });
 

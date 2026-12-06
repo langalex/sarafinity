@@ -61,6 +61,27 @@ export {
   type CreateDocumentOptions,
   type OpenedDocument,
 } from './document-store.ts';
+export {
+  CATALOG_FILE_NAME,
+  CATALOG_TEMP_FILE_NAME,
+  CATALOG_VERSION,
+  DEFAULT_DOCUMENT_TITLE,
+  EMPTY_CATALOG,
+  MAX_CATALOG_BYTES,
+  MAX_PREVIEW_DATA_URL_CHARS,
+  parseCatalog,
+  removeCatalogEntry,
+  serializeCatalog,
+  sortCatalogEntries,
+  upsertCatalogEntry,
+  type CatalogData,
+  type CatalogEntry,
+} from './catalog.ts';
+export {
+  DocumentCatalog,
+  type CreateCatalogEntryOptions,
+  type DocumentCatalogOptions,
+} from './catalog-store.ts';
 export { createIoClient, type IoClient, type WorkerLike } from './io/client.ts';
 export { startIoWorker } from './io/worker-factory.ts';
 export {

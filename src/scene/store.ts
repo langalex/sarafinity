@@ -180,6 +180,37 @@ export class SceneStore {
     return this.index.search(rect);
   }
 
+  /**
+   * Every object in the scene, in insertion order.
+   *
+   * A snapshot, for work that runs outside the frame loop — the gallery preview
+   * is the caller today. Rendering, culling, and hit testing query the spatial
+   * index instead; iterating the whole document on the frame path would defeat
+   * the index (AGENTS.md §10).
+   *
+   * @returns A new array of every object.
+   */
+  allObjects(): readonly SceneObject[] {
+    return [...this.objects.values()];
+  }
+
+  /**
+   * The world rect that encloses every object, or `undefined` when empty.
+   *
+   * Bounds come from the stored outline-derived bboxes, not from the
+   * centrelines, so a wide stroke's cap is inside the rect. Used to fit a
+   * gallery preview; it is O(n) and deliberately not on the frame path.
+   *
+   * @returns The union of every bbox, or `undefined` when the scene is empty.
+   */
+  contentBounds(): WorldRect | undefined {
+    let bounds = EMPTY_WORLD_RECT;
+    for (const object of this.objects.values()) {
+      bounds = worldRectUnion(bounds, object.bbox);
+    }
+    return isEmptyWorldRect(bounds) ? undefined : bounds;
+  }
+
   /** Bytes a set of ops keeps alive; the undo stack's byte budget uses this. */
   static retainedBytes(op: SceneOp): number {
     return retainedBytes(op);

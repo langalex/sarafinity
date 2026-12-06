@@ -81,7 +81,7 @@ export function buildTileDrawPlan(options: DrawPlanOptions): TileDrawPlan {
       missingStyleCount += 1;
       continue;
     }
-    const polygon = outlineInTileSpace(object, style.widthWorld, tile, style.preset);
+    const polygon = outlineInTileSpace(object, style, tile);
     if (polygon.length === 0) {
       continue;
     }
@@ -118,8 +118,11 @@ interface MutableRun extends StyleRun {
  * locale data, which would make paint order differ between devices (AGENTS.md
  * §6 "no locale-dependent formatting in rendering"). Plate ids compare by code
  * unit, which is stable everywhere.
+ *
+ * Exported so every surface that paints a scene — tiles and the gallery
+ * thumbnail — composes the same z stack.
  */
-function compareObjects(a: SceneObject, b: SceneObject): number {
+export function compareObjects(a: SceneObject, b: SceneObject): number {
   if (a.layerId !== b.layerId) {
     return a.layerId < b.layerId ? -1 : 1;
   }

@@ -45,3 +45,16 @@ export {
   type EraseAllButtonOptions,
   type EraseAllControls,
 } from './erase-all-button.ts';
+export {
+  mountGalleryScreen,
+  type GalleryCardView,
+  type GalleryScreenHandle,
+  type GalleryScreenOptions,
+  type GalleryScreenState,
+} from './gallery-screen.ts';
+export {
+  GALLERY_BUTTON_LABEL,
+  mountGalleryButton,
+  type GalleryButtonHandle,
+  type GalleryButtonOptions,
+} from './gallery-button.ts';

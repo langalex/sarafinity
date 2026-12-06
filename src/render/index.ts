@@ -59,3 +59,21 @@ export {
 export { clearOverlay, drawOverlayStroke, type OverlayContext } from './overlay-stroke.ts';
 export { drawEraserCursor, type CursorContext, type CursorDisc } from './overlay-cursor.ts';
 export { TileRenderer, type TileRendererOptions } from './tile-renderer.ts';
+export {
+  THUMBNAIL_DEVICE_SCALE,
+  THUMBNAIL_HEIGHT_PX,
+  THUMBNAIL_JPEG_QUALITY,
+  THUMBNAIL_PADDING_PX,
+  THUMBNAIL_WIDTH_PX,
+  buildThumbnailPlan,
+  fitThumbnail,
+  paintThumbnail,
+  renderThumbnail,
+  type RenderThumbnailOptions,
+  type ThumbnailContext,
+  type ThumbnailPlan,
+  type ThumbnailPlanOptions,
+  type ThumbnailRun,
+  type ThumbnailSize,
+  type ThumbnailTransform,
+} from './thumbnail.ts';

@@ -31,11 +31,14 @@
  * land in tile-local units.
  */
 
-import { buildOutline, penPreset, type PenPresetId } from '../scene/index.ts';
-import type { PenStroke } from '../scene/index.ts';
+import { buildOutline, penPreset } from '../scene/index.ts';
+import type { PenStroke, StyleSpec } from '../scene/index.ts';
 import type { TileKey } from './tile-key.ts';
 import { tileWorldRect } from './tile-key.ts';
 import { worldRectIntersects } from '../shared/index.ts';
+
+/** The style fields an outline depends on; a `StyleSpec` satisfies it. */
+export type OutlineStyle = Pick<StyleSpec, 'widthWorld' | 'preset'>;
 
 /**
  * Reports whether a stroke could paint any pixel in a tile.
@@ -67,18 +70,41 @@ export function cullToTile(stroke: PenStroke, tile: TileKey): boolean {
  * shows up as a clipped edge at tile boundaries.
  *
  * @param stroke - The stroke to trace.
- * @param widthWorld - Stroke width in world units, from the style table.
+ * @param style - The style supplying width and preset.
  * @param tile - The tile being rasterized; its origin is subtracted.
- * @param preset - The style's preset; omitted means the default floor.
  * @returns The polygon in tile-local units, or an empty array when the geometry
  *   has no direction.
  * @throws RangeError when the width is not positive or the geometry is malformed.
  */
 export function outlineInTileSpace(
   stroke: PenStroke,
-  widthWorld: number,
+  style: OutlineStyle,
   tile: TileKey,
-  preset?: PenPresetId,
+): number[] {
+  const origin = tileWorldRect(tile);
+  return outlineInSpace(stroke, style, origin.minXWorld, origin.minYWorld);
+}
+
+/**
+ * Builds a stroke's outline polygon relative to an arbitrary world origin.
+ *
+ * This is the shared geometry step for every surface that paints strokes: a
+ * tile passes its origin, a gallery thumbnail passes the fitted view's origin.
+ * Keeping the outline construction here rather than in each painter is what
+ * makes a preview use the same tapered, pressure-aware shape as the canvas.
+ *
+ * @param stroke - The stroke to trace.
+ * @param style - The style supplying width and preset.
+ * @param originXWorld - World x that becomes local `0`.
+ * @param originYWorld - World y that becomes local `0`.
+ * @returns The polygon in origin-local world units, or an empty array.
+ * @throws RangeError when the width is not positive or the geometry is malformed.
+ */
+export function outlineInSpace(
+  stroke: PenStroke,
+  style: OutlineStyle,
+  originXWorld: number,
+  originYWorld: number,
 ): number[] {
   const { xs, ys, pressure, origin: strokeOrigin } = stroke.geometry;
   const points: number[] = [];
@@ -87,18 +113,16 @@ export function outlineInTileSpace(
   }
   const outline = buildOutline({
     points,
-    widthWorld,
-    ...(preset === undefined ? {} : { pressureFloor: penPreset(preset).pressureFloor }),
+    widthWorld: style.widthWorld,
+    pressureFloor: penPreset(style.preset).pressureFloor,
     ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
   });
   if (outline.length === 0) {
     return outline;
   }
-  // One f64 translation from stroke-local to tile-local. Subtracting both large
-  // origins in a single step keeps the result exact to a float64 ulp.
-  const origin = tileWorldRect(tile);
-  const shiftX = strokeOrigin.xWorld - origin.minXWorld;
-  const shiftY = strokeOrigin.yWorld - origin.minYWorld;
+  // One f64 translation from stroke-local to the caller's local space.
+  const shiftX = strokeOrigin.xWorld - originXWorld;
+  const shiftY = strokeOrigin.yWorld - originYWorld;
   const local: number[] = [];
   for (let index = 0; index < outline.length; index += 2) {
     local.push((outline[index] ?? 0) + shiftX, (outline[index + 1] ?? 0) + shiftY);
