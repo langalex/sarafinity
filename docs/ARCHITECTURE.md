@@ -524,6 +524,25 @@ A failed flush navigates with `saveFailed=1` so the gallery can say the last
 changes may not have reached disk; a failed preview write is swallowed and leaves
 the previous preview in place.
 
+Both routes release their storage handles before navigating. A page that
+navigates away keeps its worker alive — and the worker keeps one exclusive OPFS
+handle per open file — until the browser tears it down, which on iPad can be
+after the next page has started. The drawing flushes, captures the preview, then
+closes the document and the catalog (`BootedDocument.releaseFiles`), and repeats
+that flush-then-release on `pagehide` in case the page enters the back/forward
+cache. The gallery closes `catalog.json` before Open or New image. Without this
+the next page's read was refused with `STORAGE_LOCKED` and shown as "This
+document is open in another tab" even though it was the app's own previous page
+holding the file.
+
+The gallery does not need catalog access to show what exists. If `catalog.json`
+is still held by another context, `DocumentCatalog.list` falls back to
+discovery: the `.srfn` files are listed with the current time for both dates and
+no previews, instead of failing the whole screen. `find` deliberately does not
+fall back — an id is not a file name (`sarafinity-default` lives in
+`default.srfn`), so guessing could open the wrong image; a locked catalog is
+reported instead and the session runs unsaved.
+
 ### `src/scene/` — object model, ops, undo, pen geometry
 
 `scene` is a leaf: it imports only `shared`, so the renderer may read scene state
@@ -688,7 +707,9 @@ Load-bearing rules:
 - **The worker holds one store for its life.** A store owns an open OPFS access
   handle and the platform allows one per file; building a store per request left
   the previous handle open and the second request failed `STORAGE_LOCKED`. This
-  was the other real bug the e2e run caught.
+  was the other real bug the e2e run caught. The app also closes the document and
+  catalog before navigating (and on `pagehide`), so a page that outlives its
+  replacement cannot keep the next page out of those files.
 - **Checkpoint is not yet atomic.** `DocumentStore.checkpoint` builds a complete
   temp file, then truncates and rewrites the target. A crash in that final gap
   loses the document; closing it needs an OPFS `move()` in the worker protocol,

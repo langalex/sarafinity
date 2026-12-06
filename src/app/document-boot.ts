@@ -22,6 +22,7 @@
 import type { PenStroke, SceneStore, StyleTable } from '../scene/index.ts';
 import type { WorldRect } from '../shared/index.ts';
 import {
+  CATALOG_FILE_NAME,
   DocumentCatalog,
   startIoWorker,
   type CatalogEntry,
@@ -57,6 +58,16 @@ export interface BootedDocument {
   readonly persistence: Persistence;
   /** Edits recovered on open; surface once via the persistence handle. */
   readonly recoveredEdits: number;
+  /**
+   * Closes the document's and catalog's storage handles, best effort.
+   *
+   * OPFS grants one exclusive handle per file. A page that navigates away keeps
+   * its worker — and the worker its handles — until the browser tears it down,
+   * which on iPad can be after the next page has already started. Releasing the
+   * files before navigation is what stops the gallery (or the next document)
+   * from being refused with `STORAGE_LOCKED`.
+   */
+  releaseFiles(): Promise<void>;
   /** Detaches autosave and stops a worker this call started. */
   dispose(): void;
 }
@@ -125,6 +136,13 @@ async function openAndTouch(args: OpenBootArgs): Promise<BootedDocument | undefi
       catalog,
       persistence: attached.persistence,
       recoveredEdits: attached.recoveredEdits,
+      releaseFiles: async () => {
+        // No append may be in flight when the handle closes, or the worker could
+        // close a file the sink is still writing.
+        await attached.persistence.whenIdle();
+        await closeFile(io, entry.name);
+        await closeFile(io, CATALOG_FILE_NAME);
+      },
       dispose: () => {
         attached.dispose();
         if (ownsIo) {
@@ -136,6 +154,20 @@ async function openAndTouch(args: OpenBootArgs): Promise<BootedDocument | undefi
     // A failed access write must not leak the autosave observer or an open file.
     attached.dispose();
     throw error;
+  }
+}
+
+/**
+ * Closes one file without letting a cleanup failure block navigation.
+ *
+ * The worker is about to be replaced by the next page's worker, which releases
+ * anything a close could not.
+ */
+async function closeFile(io: IoClient, name: string): Promise<void> {
+  try {
+    await io.close({ name });
+  } catch (error) {
+    void error;
   }
 }
 

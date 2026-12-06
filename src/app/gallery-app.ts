@@ -13,6 +13,7 @@
 
 import type { CatalogEntry, IoClient } from '../persist/index.ts';
 import {
+  CATALOG_FILE_NAME,
   DocumentCatalog,
   StorageAccessError,
   formatFileError,
@@ -70,14 +71,22 @@ export function createGalleryApp(options: GalleryAppOptions): GalleryAppHandle {
   const deleteImage = (id: string): void => {
     void deleteEntry({ id, entries, io, catalog, refresh, formatDate });
   };
+  const leaveGallery = (url: string): void => {
+    // Release the catalog before the next page opens it. iPad can start the next
+    // page before this page's worker is torn down, and OPFS grants one exclusive
+    // handle per file, so the arriving page would otherwise be refused.
+    void releaseCatalog(io).then(() => {
+      navigate(url);
+    });
+  };
 
   screen = mountGalleryScreen({
     parent: options.root,
     onOpen: (id) => {
-      navigate(`?doc=${encodeURIComponent(id)}`);
+      leaveGallery(`?doc=${encodeURIComponent(id)}`);
     },
     onNew: () => {
-      navigate(newImageUrl(wallClock, options.random));
+      leaveGallery(newImageUrl(wallClock, options.random));
     },
     onDelete: deleteImage,
   });
@@ -97,6 +106,20 @@ export function createGalleryApp(options: GalleryAppOptions): GalleryAppHandle {
 /** The default navigation, kept as a named function for the test seam. */
 function navigateWithLocation(url: string): void {
   window.location.assign(url);
+}
+
+/**
+ * Closes the catalog so the next page can open it.
+ *
+ * Best effort: the page is navigating away and the worker teardown releases the
+ * handle anyway, so a failed close must not strand the user in the gallery.
+ */
+async function releaseCatalog(io: IoClient): Promise<void> {
+  try {
+    await io.close({ name: CATALOG_FILE_NAME });
+  } catch (error) {
+    void error;
+  }
 }
 
 /** Shows the gallery's storage-unavailable state and returns its handle. */

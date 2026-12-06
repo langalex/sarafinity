@@ -98,13 +98,8 @@ export function attachDrawingPersistence(
     },
   );
 
-  const flushQuietly = (): void => {
-    // The service records the failure for the save indicator; this lifecycle
-    // path has no caller to return a rejection to, and an unhandled rejection in
-    // `pagehide` would only abort the page's teardown.
-    void bootPromise.then((result) => result?.persistence.flush()).catch(() => undefined);
-  };
-  const detachLifecycle = attachLifecycleFlush(flushQuietly);
+  const lifecycle = createLifecycleHandlers(bootPromise);
+  const detachLifecycle = attachLifecycleFlush(lifecycle.flush, lifecycle.release);
 
   return {
     poll: () => booted?.persistence.poll() ?? 0,
@@ -113,36 +108,98 @@ export function attachDrawingPersistence(
       if (result === undefined) {
         return true;
       }
-      try {
-        await result.persistence.flush();
-      } catch {
-        return false;
+      const saved = await flushForGallery(result);
+      if (saved) {
+        await storePreview(result, drawing, renderPreview);
       }
-      // The service records a failed append instead of rejecting it (the save
-      // indicator reads the same value), so a resolved flush is not proof of a
-      // durable journal.
-      if (result.persistence.lastError() !== undefined) {
-        return false;
-      }
-      await storePreview(result, drawing, renderPreview);
-      return true;
+      // Release the document and catalog handles before the caller navigates.
+      // The next page's worker must be able to open both, and iPad can start it
+      // before this page's worker is torn down. Even a failed save releases them:
+      // holding the files cannot make the failed write succeed, and the lock
+      // would take the gallery down with it.
+      await result.releaseFiles();
+      return saved;
     },
     dispose: () => {
       disposed = true;
       detachLifecycle();
-      flushQuietly();
+      lifecycle.flush();
       booted?.dispose();
     },
   };
 }
 
 /**
+ * Flushes the document's journal and reports whether it reached disk.
+ *
+ * A resolved `flush()` is not proof of durability: the service records a failed
+ * append on `lastError` instead of rejecting, because the save indicator reads
+ * the same value.
+ *
+ * @param booted - The open document.
+ * @returns True when the journal is durable.
+ */
+async function flushForGallery(booted: BootedDocument): Promise<boolean> {
+  try {
+    await booted.persistence.flush();
+  } catch (error) {
+    // The service already recorded the failure for the save indicator; the
+    // gallery only needs to know the save did not land.
+    void error;
+    return false;
+  }
+  return booted.persistence.lastError() === undefined;
+}
+
+/**
+ * Builds the page-lifecycle handlers for one boot.
+ *
+ * The flush path has no caller to return a rejection to, and an unhandled
+ * rejection in `pagehide` would only abort the page's teardown; the service
+ * records the failure for the save indicator instead.
+ *
+ * @param bootPromise - The in-flight or completed document open.
+ * @returns The visibility flush and the `pagehide` flush-then-release.
+ */
+function createLifecycleHandlers(bootPromise: Promise<BootedDocument | undefined>): {
+  readonly flush: () => void;
+  readonly release: () => void;
+} {
+  const flush = (): void => {
+    void bootPromise.then((result) => result?.persistence.flush()).catch(() => undefined);
+  };
+  const release = (): void => {
+    // A page that goes into the back/forward cache keeps its worker alive with
+    // its OPFS handles open, and the next page then cannot open the same files.
+    // Flush first, then release, so the handle close never races a write.
+    void bootPromise
+      .then(async (result) => {
+        if (result === undefined) {
+          return;
+        }
+        try {
+          await result.persistence.flush();
+        } finally {
+          await result.releaseFiles();
+        }
+      })
+      .catch(() => undefined);
+  };
+  return { flush, release };
+}
+
+/**
  * Registers the mobile-safe save points and returns their remover.
+ *
+ * Visibility changes only flush: backgrounding the app does not create a second
+ * page that needs the file. `pagehide` also closes the handles, because that is
+ * the point after which the page may sit in the back/forward cache while the
+ * next page tries to open the same document.
  *
  * This composition module is also exercised from the `node` test environment,
  * where the page lifecycle objects do not exist. Production always has them.
  */
-function attachLifecycleFlush(flush: () => void): () => void {
+function attachLifecycleFlush(flush: () => void, release: () => void): () => void {
   const doc = typeof document === 'undefined' ? undefined : document;
   const win = typeof window === 'undefined' ? undefined : window;
   const onVisibility = (): void => {
@@ -151,10 +208,10 @@ function attachLifecycleFlush(flush: () => void): () => void {
     }
   };
   doc?.addEventListener('visibilitychange', onVisibility);
-  win?.addEventListener('pagehide', flush);
+  win?.addEventListener('pagehide', release);
   return () => {
     doc?.removeEventListener('visibilitychange', onVisibility);
-    win?.removeEventListener('pagehide', flush);
+    win?.removeEventListener('pagehide', release);
   };
 }
 

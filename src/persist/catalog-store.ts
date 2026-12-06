@@ -78,22 +78,39 @@ export class DocumentCatalog {
    * Discovery and sorting are read-only: a gallery visit does not rewrite the
    * catalog. The next `touch`, `create`, or `remove` persists the merged view.
    *
+   * A catalog another context still holds open is treated like a missing one:
+   * the `.srfn` files are the source of truth for *what exists*, so the gallery
+   * lists them without metadata rather than failing behind a lock the reader
+   * never needs. Losing dates and previews until the next write is the designed
+   * degradation; losing access to the artwork is not.
+   *
    * @returns Every catalogued or discovered `.srfn` file.
    */
   async list(): Promise<readonly CatalogEntry[]> {
-    const merged = await this.loadMerged();
-    return sortCatalogEntries(merged.documents);
+    try {
+      const merged = await this.loadMerged();
+      return sortCatalogEntries(merged.documents);
+    } catch (error) {
+      if (!isLocked(error)) {
+        throw error;
+      }
+      return this.discover();
+    }
   }
 
   /**
    * Finds one image by catalog id.
    *
+   * Unlike {@link list}, this does not fall back to file discovery: an id is
+   * not a file name (`sarafinity-default` lives in `default.srfn`), so a guess
+   * could open the wrong image. A locked catalog is reported instead.
+   *
    * @param id - The `?doc=` key.
    * @returns The entry, or `undefined` when it is unknown or its file is gone.
    */
   async find(id: string): Promise<CatalogEntry | undefined> {
-    const entries = await this.list();
-    return entries.find((entry) => entry.id === id);
+    const merged = await this.loadMerged();
+    return findEntry(merged, id);
   }
 
   /**
@@ -219,6 +236,12 @@ export class DocumentCatalog {
     return mergeWithFiles(data, files, this.now());
   }
 
+  /** Lists the files on disk with no catalog metadata, as a read-only fallback. */
+  private async discover(): Promise<readonly CatalogEntry[]> {
+    const files = await this.io.list();
+    return sortCatalogEntries(mergeWithFiles(EMPTY_CATALOG, files, this.now()).documents);
+  }
+
   /** Reads and validates the catalog file, falling back to empty on corruption. */
   private async readCatalog(): Promise<CatalogData> {
     if (!(await this.io.exists({ name: CATALOG_FILE_NAME }))) {
@@ -270,6 +293,11 @@ export class DocumentCatalog {
 /** Finds an entry by id in a catalog. */
 function findEntry(data: CatalogData, id: string): CatalogEntry | undefined {
   return data.documents.find((entry) => entry.id === id);
+}
+
+/** True when another context holds the file open, so a read cannot start. */
+function isLocked(error: unknown): boolean {
+  return error instanceof StorageAccessError && error.code === 'STORAGE_LOCKED';
 }
 
 /**
