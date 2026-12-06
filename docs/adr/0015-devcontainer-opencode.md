@@ -1,6 +1,6 @@
 # 0015 — Install the OpenCode CLI in the devcontainer
 
-- Status: accepted
+- Status: superseded by 0017
 - Date: 2026-12-06
 - Milestone: M0
 
@@ -34,7 +34,7 @@ prefix, not by reading upstream documentation. npm on this image is 12.2.3.
   `CLAUDE.md` is only a fallback where no `AGENTS.md` exists.
 - Credentials live in **`~/.local/share/opencode/auth.json`**
   (`opencode auth login`), and project configuration is `opencode.json` at the
-  repository root (or `.opencode/opencode.json`). A *known* config key with the
+  repository root (or `.opencode/opencode.json`). A _known_ config key with the
   wrong type fails startup; unknown top-level keys are ignored, so a typo in a
   key name is silent and must be caught in review.
 
@@ -88,14 +88,14 @@ not in the app bundle, so AGENTS.md §13 budgets are unaffected.
 
 ## Alternatives considered
 
-| Alternative | Why it lost |
-|---|---|
-| Keep both Claude Code and OpenCode | Two ~400 MB global installs, two instruction paths, and dead per-tool config for a harness the project no longer uses. |
-| Official OpenCode install script (`curl … \| bash`) | Unpinned and not reproducible from `onCreateCommand`; it also bypasses the npm prefix this image already manages with `sudo`. |
-| `opencode-ai` as a devDependency | It is an agent harness, not a project dependency; `npm ci` would fetch a 206 MB binary for every developer and CI run with no build benefit. |
+| Alternative                                                 | Why it lost                                                                                                                                                      |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep both Claude Code and OpenCode                          | Two ~400 MB global installs, two instruction paths, and dead per-tool config for a harness the project no longer uses.                                           |
+| Official OpenCode install script (`curl … \| bash`)         | Unpinned and not reproducible from `onCreateCommand`; it also bypasses the npm prefix this image already manages with `sudo`.                                    |
+| `opencode-ai` as a devDependency                            | It is an agent harness, not a project dependency; `npm ci` would fetch a 206 MB binary for every developer and CI run with no build benefit.                     |
 | Keep `.claude/settings.json` for stray Claude Code sessions | Dead configuration once the tool is unsupported here; the no-attribution rule is in AGENTS.md and belongs to the human workflow, not one vendor's settings file. |
-| `formatter: true` so OpenCode formats like `vp fmt` | Two formatters with different config would churn files; AGENTS.md §11 mandates one formatter. |
-| Unpinned `@latest` | Different agents would run different binaries, and a container created yesterday would not reproduce today's behavior. |
+| `formatter: true` so OpenCode formats like `vp fmt`         | Two formatters with different config would churn files; AGENTS.md §11 mandates one formatter.                                                                    |
+| Unpinned `@latest`                                          | Different agents would run different binaries, and a container created yesterday would not reproduce today's behavior.                                           |
 
 ## Revisit trigger
 

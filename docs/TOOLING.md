@@ -111,7 +111,7 @@ browser, installed by `onCreateCommand` and pinned in their setup scripts:
 | Tool                | Package                            | Version | Script                |
 | ------------------- | ---------------------------------- | ------- | --------------------- |
 | Paseo daemon        | `@getpaseo/cli`                    | 0.18.1  | `setup-paseo.sh`      |
-| OpenCode            | `opencode-ai`                      | 1.19.6  | `setup-opencode.sh`   |
+| OpenCode            | `@opencode/cli`                    | 2.4.5   | `setup-opencode.sh`   |
 | Playwright Chromium | `@playwright/test` (devDependency) | 1.65.1  | `setup-playwright.sh` |
 
 `opencode` is on `PATH` inside the container after creation. Create it once with
@@ -151,18 +151,123 @@ OpenCode in this checkout:
   "$schema": "https://opencode.ai/config.json",
   "formatter": false,
   "share": "disabled",
-  "autoupdate": false
+  "autoupdate": false,
+  "model": "tensorx/deepseek/deepseek-v4.1-flash-1017",
+  "provider": {
+    "tensorx": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "TensorX",
+      "options": {
+        "baseURL": "https://api.tensorx.ai/v1",
+        "apiKey": "{file:~/.opencode/tensorx.key}"
+      },
+      "models": {
+        "z-ai/glm-5.3": {
+          "name": "GLM 5.3",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "z-ai/glm-5.3-flash": {
+          "name": "GLM 5.3 Flash",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek V4.1 Flash",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "moonshotai/kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "qwen/qwen3.8-2.4t-a95b": {
+          "name": "Qwen 3.8 2.4T",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        }
+      }
+    }
+  }
 }
 ```
 
 `formatter: false` keeps `vp fmt` as the only formatter (AGENTS.md §11);
 OpenCode would otherwise format files with its own formatter after edits.
 `share: "disabled"` makes it impossible to upload a session transcript.
-`autoupdate: false` stops update checks against the pinned binary. The schema
-in 1.19.6 also documents `update: "disable"`, but the installed binary drops
-that key; `autoupdate` is the one `opencode debug config` echoes back. OpenCode
-also drops unrecognized keys without an error, so verify a new setting with
-`opencode debug config` rather than assuming it took effect.
+`autoupdate: false` stops update checks against the pinned binary; OpenCode 2
+normalises it to `update: "disable"`, which is what `opencode debug config`
+echoes back. Unrecognised keys are dropped without an error, so verify a new
+setting with `opencode debug config` rather than assuming it took effect.
+
+The file stays in **v1 syntax**. OpenCode 2 normalises `provider` to
+`providers`, `npm` to `package: "aisdk:…"`, and `options` to `settings` in
+memory, so the committed shape keeps working. Migrating it to the native v2
+shape is a separate change; see
+[ADR 0017](adr/0017-opencode-v2-in-devcontainer.md).
+
+### TensorX provider
+
+The `provider.tensorx` block declares TensorX as a custom **OpenAI-compatible**
+provider: `@ai-sdk/openai-compatible` speaks the Chat Completions protocol at
+`https://api.tensorx.ai/v1`. `models` keys are the OpenCode model IDs, so a model
+is referenced as `tensorx/<model-id>` (for example
+`tensorx/deepseek/deepseek-v4.1-flash-1017`), and `model` sets the default.
+TensorX documents this exact block in its OpenCode guide; the model IDs here
+match the account's catalogue — confirm with `GET /v1/models` before changing
+one.
+
+The API key is **never committed**. `apiKey` reads `~/.opencode/tensorx.key`
+through OpenCode's `{file:…}` substitution, so the secret lives outside git and
+does not depend on any process environment. Create it once, mode 0600:
+
+```bash
+mkdir -p ~/.opencode && printf '%s' 'tx-...' > ~/.opencode/tensorx.key
+chmod 600 ~/.opencode/tensorx.key
+```
+
+Verified on 1.19.6: `{file:~/…}` resolves, while `.env` files are **not** loaded,
+so `{env:…}` resolves to an empty string when the variable is unset. Paseo's
+built-in `opencode` provider launches this binary with this configuration, so it
+discovers the `tensorx/*` models with no separate Paseo provider entry. (Agent
+providers are declared under `agents.providers` in `~/.paseo/config.json`, not
+in the project `paseo.json` — that file only holds `worktree`, `scripts`, and
+`metadataGeneration`.)
+
+Each model declares `variants`. Paseo maps them to the model's thinking
+options, so `default`, `low`, `high`, and `max` appear in the picker and are
+sent as the OpenCode model variant. Verified against the live endpoint:
+`reasoning_effort` switches DeepSeek's reasoning on (it is off by default), and
+GLM's depth scales with it (15 → 123 reasoning tokens from `low` to `max`); GLM,
+Kimi, and Qwen reason by default and only change depth. Reasoning text arrives
+in `reasoning_content`, which is the field OpenCode reads without extra
+`compatibility` configuration.
+
+OpenCode forwards each variant's `reasoningEffort` as `reasoning_effort` in the
+chat-completions body. On 1.19.6 select one with
+`opencode run --variant max …`; the `model#variant` form is an OpenCode 2
+feature. Paseo selects it with `paseo run --thinking max …`.
 
 OpenCode reads `AGENTS.md` from the workspace automatically, so the engineering
 rules need no per-tool copy. Credentials are per-user and untracked, under
@@ -174,8 +279,9 @@ run inside an existing container is enough to upgrade in place. Playwright's
 version is `@playwright/test` in `package.json`, not a pin in the script.
 
 Both devcontainer decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for
-the daemon and [0015](adr/0015-devcontainer-opencode.md) for OpenCode (it records
-why the install needs `--allow-scripts` on npm 12). ADR
+the daemon and [0017](adr/0017-opencode-v2-in-devcontainer.md) for OpenCode (it
+records why v2 is a different npm package and why the install needs
+`--allow-scripts` on npm 12). ADR
 [0003](adr/0003-devcontainer-claude-code.md) is superseded by 0015 and kept for
 history. Host-side daemon registration and the port mapping are in
 `.devcontainer/README.md`.

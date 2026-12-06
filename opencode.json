@@ -2,5 +2,63 @@
   "$schema": "https://opencode.ai/config.json",
   "formatter": false,
   "share": "disabled",
-  "autoupdate": false
+  "autoupdate": false,
+  "model": "tensorx/deepseek/deepseek-v4.1-flash-1017",
+  "provider": {
+    "tensorx": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "TensorX",
+      "options": {
+        "baseURL": "https://api.tensorx.ai/v1",
+        "apiKey": "{file:~/.opencode/tensorx.key}"
+      },
+      "models": {
+        "z-ai/glm-5.3": {
+          "name": "GLM 5.3",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "z-ai/glm-5.3-flash": {
+          "name": "GLM 5.3 Flash",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek V4.1 Flash",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "moonshotai/kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        },
+        "qwen/qwen3.8-2.4t-a95b": {
+          "name": "Qwen 3.8 2.4T",
+          "variants": {
+            "default": {},
+            "low": { "reasoningEffort": "low" },
+            "high": { "reasoningEffort": "high" },
+            "max": { "reasoningEffort": "max" }
+          }
+        }
+      }
+    }
+  }
 }

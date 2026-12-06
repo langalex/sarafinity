@@ -29,7 +29,7 @@ script by hand instead.
 `~/.local/share/opencode/auth.json`, not on the host.
 
 ```bash
-opencode --version        # → 1.19.6
+opencode --version        # → opencode v2.4.5
 opencode auth login       # connect a provider once
 ```
 
@@ -125,12 +125,12 @@ publish anything at the Docker level.
 Setup uses `paseo daemon config set`, not `paseo onboard` (which prompts) and not
 `PASEO_LISTEN` (which the supervisor does not forward to the daemon worker).
 
-OpenCode is installed with `--allow-scripts=opencode-ai`. npm 12 blocks
+OpenCode is installed with `--allow-scripts=@opencode/cli`. npm 12 blocks
 lifecycle scripts by default, and the package's `postinstall` is what places the
-platform binary — blocked, the install still exits 0 and `opencode` then exits 1
-with "opencode-ai's postinstall script was not run". `setup-opencode.sh`
-therefore checks `opencode --version` rather than trusting npm's exit code. See
-[ADR 0015](../docs/adr/0015-devcontainer-opencode.md).
+platform binary — blocked, the install still exits 0 and `opencode` then fails
+on the leftover placeholder. `setup-opencode.sh` therefore checks
+`opencode --version` rather than trusting npm's exit code. See
+[ADR 0017](../docs/adr/0017-opencode-v2-in-devcontainer.md).
 
 Playwright's browser download alone is not enough: Chromium links against system
 libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the
