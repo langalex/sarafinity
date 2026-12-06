@@ -4,60 +4,73 @@
   "share": "disabled",
   "autoupdate": false,
   "model": "tensorx/deepseek/deepseek-v4.1-flash-1017",
-  "provider": {
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "tensorx", "effect": "allow" }
+  ],
+  "providers": {
     "tensorx": {
-      "npm": "@ai-sdk/openai-compatible",
+      "package": "aisdk:@ai-sdk/openai-compatible",
       "name": "TensorX",
-      "options": {
+      "settings": {
         "baseURL": "https://api.tensorx.ai/v1",
         "apiKey": "{file:~/.opencode/tensorx.key}"
       },
       "models": {
         "z-ai/glm-5.3": {
           "name": "GLM 5.3",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "z-ai/glm-5.3-flash": {
           "name": "GLM 5.3 Flash",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "deepseek/deepseek-v4.1-flash-1017": {
           "name": "DeepSeek V4.1 Flash",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "moonshotai/kimi-k3.1-pro": {
           "name": "Kimi K3.1 Pro",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "qwen/qwen3.8-2.4t-a95b": {
           "name": "Qwen 3.8 2.4T",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
-        }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "deepseek/deepseek-v4-flash-0731": { "disabled": true },
+        "deepseek/deepseek-v4-pro-0813": { "disabled": true },
+        "deepseek/deepseek-v4.1-flash": { "disabled": true },
+        "minimax/minimax-m3": { "disabled": true },
+        "moonshotai/kimi-k2.7-code": { "disabled": true },
+        "moonshotai/kimi-k3": { "disabled": true },
+        "qwen/qwen3.8-27b": { "disabled": true },
+        "qwen/qwen3.8-flash-next": { "disabled": true },
+        "z-ai/glm-5.2": { "disabled": true }
       }
     }
   }

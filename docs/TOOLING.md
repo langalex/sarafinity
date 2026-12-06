@@ -153,60 +153,73 @@ OpenCode in this checkout:
   "share": "disabled",
   "autoupdate": false,
   "model": "tensorx/deepseek/deepseek-v4.1-flash-1017",
-  "provider": {
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "tensorx", "effect": "allow" }
+  ],
+  "providers": {
     "tensorx": {
-      "npm": "@ai-sdk/openai-compatible",
+      "package": "aisdk:@ai-sdk/openai-compatible",
       "name": "TensorX",
-      "options": {
+      "settings": {
         "baseURL": "https://api.tensorx.ai/v1",
         "apiKey": "{file:~/.opencode/tensorx.key}"
       },
       "models": {
         "z-ai/glm-5.3": {
           "name": "GLM 5.3",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "z-ai/glm-5.3-flash": {
           "name": "GLM 5.3 Flash",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "deepseek/deepseek-v4.1-flash-1017": {
           "name": "DeepSeek V4.1 Flash",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "moonshotai/kimi-k3.1-pro": {
           "name": "Kimi K3.1 Pro",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
         },
         "qwen/qwen3.8-2.4t-a95b": {
           "name": "Qwen 3.8 2.4T",
-          "variants": {
-            "default": {},
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
-        }
+          "variants": [
+            { "id": "default", "settings": {} },
+            { "id": "low", "settings": { "reasoningEffort": "low" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "deepseek/deepseek-v4-flash-0731": { "disabled": true },
+        "deepseek/deepseek-v4-pro-0813": { "disabled": true },
+        "deepseek/deepseek-v4.1-flash": { "disabled": true },
+        "minimax/minimax-m3": { "disabled": true },
+        "moonshotai/kimi-k2.7-code": { "disabled": true },
+        "moonshotai/kimi-k3": { "disabled": true },
+        "qwen/qwen3.8-27b": { "disabled": true },
+        "qwen/qwen3.8-flash-next": { "disabled": true },
+        "z-ai/glm-5.2": { "disabled": true }
       }
     }
   }
@@ -221,20 +234,39 @@ normalises it to `update: "disable"`, which is what `opencode debug config`
 echoes back. Unrecognised keys are dropped without an error, so verify a new
 setting with `opencode debug config` rather than assuming it took effect.
 
-The file stays in **v1 syntax**. OpenCode 2 normalises `provider` to
-`providers`, `npm` to `package: "aisdk:…"`, and `options` to `settings` in
-memory, so the committed shape keeps working. Migrating it to the native v2
-shape is a separate change; see
+The file uses OpenCode 2's native `providers` shape. The v1 `provider` shape
+still parses, but v2 ignores its `whitelist` and `blacklist` filters, so the
+whole models.dev catalogue of the `tensorx` provider stays selectable. A v2
+`providers` entry also overrides the normalised v1 entry wholesale, so the two
+shapes cannot be mixed. This is the migration ADR 0017 anticipated; see
 [ADR 0017](adr/0017-opencode-v2-in-devcontainer.md).
+
+Two settings keep the model picker to the five custom models:
+
+- `policies` denies use of every provider and then allows `tensorx`, which
+  removes OpenCode's built-in `opencode/*` models from the picker. Policies are
+  ordered and the first matching rule wins, so the deny must stay first. (The
+  v1 `enabled_providers` key normalises to these same two rules but is
+  deprecated.)
+- `disabled: true` removes a model from selection. The nine disabled entries are
+  every non-deprecated model in the models.dev `tensorx` catalogue that is not
+  one of the five selectable models. OpenCode merges that catalogue into the
+  provider, so disabling each extra model is the only way to keep the picker to
+  the custom set. When models.dev adds a model, add a `disabled` entry or it
+  reappears; when a custom model is added to the catalogue, remove its entry.
+
+Verified on 2.4.5: `opencode models` lists exactly the five models above, and
+`opencode run -m 'tensorx/z-ai/glm-5.3-flash#low' 'Reply with exactly: OK'`
+returns `OK`.
 
 ### TensorX provider
 
-The `provider.tensorx` block declares TensorX as a custom **OpenAI-compatible**
-provider: `@ai-sdk/openai-compatible` speaks the Chat Completions protocol at
-`https://api.tensorx.ai/v1`. `models` keys are the OpenCode model IDs, so a model
-is referenced as `tensorx/<model-id>` (for example
-`tensorx/deepseek/deepseek-v4.1-flash-1017`), and `model` sets the default.
-TensorX documents this exact block in its OpenCode guide; the model IDs here
+The `providers.tensorx` block declares TensorX as a custom **OpenAI-compatible**
+provider: `package: "aisdk:@ai-sdk/openai-compatible"` speaks the Chat
+Completions protocol at `https://api.tensorx.ai/v1`. `models` keys are the
+OpenCode model IDs, so a model is referenced as `tensorx/<model-id>` (for
+example `tensorx/deepseek/deepseek-v4.1-flash-1017`), and `model` sets the
+default. TensorX documents this block in its OpenCode guide; the model IDs here
 match the account's catalogue — confirm with `GET /v1/models` before changing
 one.
 
@@ -247,17 +279,19 @@ mkdir -p ~/.opencode && printf '%s' 'tx-...' > ~/.opencode/tensorx.key
 chmod 600 ~/.opencode/tensorx.key
 ```
 
-Verified on 1.19.6: `{file:~/…}` resolves, while `.env` files are **not** loaded,
-so `{env:…}` resolves to an empty string when the variable is unset. Paseo's
+Verified on 1.19.6 and 2.4.5: `{file:~/…}` resolves, while `.env` files are
+**not** loaded, so `{env:…}` resolves to an empty string when the variable is
+unset. Paseo's
 built-in `opencode` provider launches this binary with this configuration, so it
 discovers the `tensorx/*` models with no separate Paseo provider entry. (Agent
 providers are declared under `agents.providers` in `~/.paseo/config.json`, not
 in the project `paseo.json` — that file only holds `worktree`, `scripts`, and
 `metadataGeneration`.)
 
-Each model declares `variants`. Paseo maps them to the model's thinking
-options, so `default`, `low`, `high`, and `max` appear in the picker and are
-sent as the OpenCode model variant. Verified against the live endpoint:
+Each model declares a `variants` array of `{ id, settings }` entries. Paseo maps
+them to the model's thinking options, so `default`, `low`, `high`, and `max`
+appear in the picker and are sent as the OpenCode model variant. Verified
+against the live endpoint:
 `reasoning_effort` switches DeepSeek's reasoning on (it is off by default), and
 GLM's depth scales with it (15 → 123 reasoning tokens from `low` to `max`); GLM,
 Kimi, and Qwen reason by default and only change depth. Reasoning text arrives
