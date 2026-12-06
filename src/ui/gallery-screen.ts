@@ -13,8 +13,9 @@
  *   times, even though images carry no titles.
  * - Delete is a two-step action: the first press replaces it with an explicit
  *   "Delete?" confirmation and a cancel, and moves focus to the confirmation.
- *   Nothing is deleted on one press, and there is no native `confirm()` dialog
- *   (which is unstyleable, keyboard-trapping, and blocked in some contexts).
+ *   The second press opens a modal `<dialog>`; only confirming there deletes.
+ *   The dialog is the native element, so Escape and focus containment come from
+ *   the browser rather than a hand-rolled overlay.
  * - All targets are at least 48×48 pt and the focus ring is visible.
  * - Dates are text, not colour or position, so they survive a monochrome mode.
  */

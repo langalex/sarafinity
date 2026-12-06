@@ -62,9 +62,9 @@ Metadata and deletion:
   from the rAF loop, and stored as a JPEG data URL. Closing the tab without
   visiting the gallery leaves the previous preview until the next capture.
 - Delete removes the `.srfn` file first and the catalog row second. The gallery
-  uses a two-step inline confirmation (Delete → Delete? / Cancel), not a native
-  `confirm()` dialog, and a failed file deletion leaves the card visible with an
-  error message.
+  uses a two-step inline confirmation (Delete → Delete? / Cancel) followed by a
+  modal `<dialog>` (Cancel / Delete image); the native `confirm()` prompt is not
+  used, and a failed file deletion leaves the card visible with an error message.
 
 Catalog writes are staged in `catalog.json.tmp`, parsed back, and only then
 copied over the target. Read-modify-write sequences are serialized within one

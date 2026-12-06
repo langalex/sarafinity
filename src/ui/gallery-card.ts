@@ -6,6 +6,7 @@
  */
 
 import type { GalleryCardView, GalleryScreenOptions } from './gallery-types.ts';
+import { openConfirmDialog } from './confirm-dialog.ts';
 
 /**
  * Builds one card.
@@ -105,7 +106,7 @@ interface ConfirmationOptions {
   readonly deleteButton: HTMLButtonElement;
 }
 
-/** Replaces the delete button with an explicit confirmation pair. */
+/** Replaces the card's actions with an explicit confirmation pair. */
 function showConfirmation(context: ConfirmationOptions): void {
   const { actions, card, options, deleteButton } = context;
   const open = createOpenButton(card, options);
@@ -116,10 +117,22 @@ function showConfirmation(context: ConfirmationOptions): void {
   confirm.textContent = 'Delete?';
   confirm.setAttribute('aria-label', `Confirm delete ${describe(card)}`);
   confirm.addEventListener('click', () => {
-    // The confirmation is spent on one press; the controller re-renders after
-    // the delete, and a failure leaves the card visible for a fresh attempt.
+    // The inline confirmation only arms the action; the modal dialog is the
+    // commit step. Both are required so a stray tap cannot delete an image.
     confirm.disabled = true;
-    options.onDelete(card.id);
+    void openConfirmDialog({
+      title: 'Delete this image?',
+      message: `This permanently deletes the image created ${card.createdLabel} and last opened ${card.lastAccessedLabel}. This cannot be undone.`,
+      confirmLabel: 'Delete image',
+      cancelLabel: 'Cancel',
+    }).then((confirmed) => {
+      if (confirmed) {
+        options.onDelete(card.id);
+        return;
+      }
+      actions.replaceChildren(open, deleteButton);
+      deleteButton.focus();
+    });
   });
 
   const cancel = document.createElement('button');
@@ -132,6 +145,8 @@ function showConfirmation(context: ConfirmationOptions): void {
     deleteButton.focus();
   });
 
-  actions.replaceChildren(open, confirm, cancel);
+  // Open is removed while the confirmation is armed: the only available
+  // actions are the destructive one and its escape hatch.
+  actions.replaceChildren(confirm, cancel);
   confirm.focus();
 }

@@ -497,8 +497,11 @@ formatted by `app/gallery-view.ts` with the browser's `Intl.DateTimeFormat`, so
 they follow the device locale and time zone; each label is a `<time datetime>`
 element carrying the machine-readable instant. Opening a card is a navigation to
 `?doc=<id>`; "New image" navigates to `?doc=<ulid>&new=1` rather than writing a
-file from the gallery. Delete removes the file first and the row second, and the
-card asks for a second press before either happens.
+file from the gallery. Delete removes the file first and the row second. The
+card asks for a second press, then re-asks in a modal `<dialog>`; only that
+dialog's **Delete image** button removes anything. While the inline confirmation
+is armed, only **Delete?** and **Cancel** are shown, so Open cannot be hit by
+mistake.
 
 Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
 for boot, flushes the journal, checks the service's `lastError` (a failed append

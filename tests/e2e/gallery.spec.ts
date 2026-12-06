@@ -6,8 +6,8 @@ import { expect, test, type Page } from '@playwright/test';
  * The unit suite proves catalog parsing, discovery, preview geometry, and date
  * formatting. This proves the wiring a user actually touches: the Images button
  * leaves the drawing with its journal flushed, the gallery lists images most
- * recently opened first, Open loads the chosen document, and Delete needs a
- * second confirmation before the file disappears from OPFS.
+ * recently opened first, Open loads the chosen document, and Delete needs an
+ * inline confirmation plus a modal dialog before the file disappears from OPFS.
  *
  * Every test starts from a fresh browser context, so the first document is the
  * legacy `default.srfn` exactly as a first install would create it.
@@ -199,7 +199,7 @@ test('a new image opens empty, then last-access sorting puts it first', async ({
   await expectCardIds(page, [DEFAULT_ID, newId]);
 });
 
-test('deleting an image needs a second confirmation and removes its file', async ({ page }) => {
+test('deleting an image needs an inline confirmation and a dialog', async ({ page }) => {
   await page.goto('/');
   await openGallery(page);
 
@@ -208,16 +208,51 @@ test('deleting an image needs a second confirmation and removes its file', async
 
   await card.getByRole('button', { name: /^Delete / }).click();
   await expect(card.getByRole('button', { name: /^Confirm delete / })).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Open / })).toHaveCount(0);
   await card.getByRole('button', { name: /^Cancel delete / }).click();
   await expect(card.getByRole('button', { name: /^Delete / })).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
+  expect(await documentExists(page, 'default.srfn')).toBe(true);
+
+  // The inline confirmation opens the modal; nothing is deleted until the
+  // modal itself is confirmed.
+  const dialog = page.getByRole('dialog', { name: 'Delete this image?' });
+  await card.getByRole('button', { name: /^Delete / }).click();
+  await card.getByRole('button', { name: /^Confirm delete / }).click();
+  await expect(dialog).toBeVisible();
+  expect(await documentExists(page, 'default.srfn')).toBe(true);
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
   expect(await documentExists(page, 'default.srfn')).toBe(true);
 
   await card.getByRole('button', { name: /^Delete / }).click();
   await card.getByRole('button', { name: /^Confirm delete / }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
 
   await expect(page.locator('.gallery-card')).toHaveCount(0);
   await expect(page.getByText('No images yet. Create one to start drawing.')).toBeVisible();
   expect(await documentExists(page, 'default.srfn')).toBe(false);
+});
+
+test('escaping the delete dialog cancels the deletion', async ({ page }) => {
+  await page.goto('/');
+  await openGallery(page);
+
+  const card = page.locator('.gallery-card').first();
+  await card.getByRole('button', { name: /^Delete / }).click();
+  await card.getByRole('button', { name: /^Confirm delete / }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Delete this image?' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await expect(dialog).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
+  expect(await documentExists(page, 'default.srfn')).toBe(true);
 });
 
 test('visiting the gallery directly does not create a document', async ({ page }) => {

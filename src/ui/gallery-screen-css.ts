@@ -139,6 +139,57 @@ export const GALLERY_CSS = `
   color: #FFFFFF;
   font-weight: 600;
 }
+.gallery-confirm-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid #D8D3C8;
+  border-radius: 18px;
+  background: #FFFFFF;
+  color: #1A1A1A;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+  font: 16px/1.45 system-ui, -apple-system, sans-serif;
+}
+.gallery-confirm-dialog::backdrop {
+  background: rgba(26, 26, 26, 0.45);
+}
+.gallery-confirm-heading {
+  margin: 0 0 8px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+.gallery-confirm-message {
+  margin: 0 0 20px;
+  color: #5A554C;
+}
+.gallery-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.gallery-confirm-actions button {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 16px;
+  border: 1px solid #CFC9BC;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: #1A1A1A;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.gallery-confirm-actions .gallery-dialog-confirm {
+  border-color: #9B1C1C;
+  background: #9B1C1C;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.gallery-confirm-dialog button:focus-visible {
+  outline: 3px solid #2F6FED;
+  outline-offset: 3px;
+}
 .gallery-empty {
   grid-column: 1 / -1;
   padding: 48px 16px;
