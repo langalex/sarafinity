@@ -60,7 +60,7 @@ const CHIP_CSS = `
   display: grid;
   place-items: center;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   z-index: 21;
 }
 .current-colour-chip:focus-visible {

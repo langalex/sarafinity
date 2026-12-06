@@ -106,6 +106,7 @@ index.html
        ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
        ├─ src/app/frame.ts      the per-frame body
        ├─ src/app/shell.ts      two stacked canvases, touch-action:none
+       ├─ src/app/zoom-guard.ts  cancels browser pinch/wheel/keyboard zoom
        ├─ src/app/tile-rasterizer.ts   bench document → ImageBitmap tiles (bench mode)
        ├─ src/tools/            pen tool + commit path
        ├─ src/scene/            object model, store, undo, index, pen geometry
@@ -434,6 +435,14 @@ readable on its own.
 (default), or `createBenchApp` (`?mode=bench`). The two canvas variants share the
 camera, the tile cache, the renderer, the HUD, and the single scheduler; they
 differ only in what produces tiles.
+
+`zoom-guard.ts` is installed by the composition root before either route mounts.
+The canvas already owns its drags with `touch-action: none`, but the chrome is
+outside it, so a pinch on the palette used to zoom the page and crop the fixed
+layout. The guard cancels two-finger touch moves, Safari's `gesture*` events,
+ctrl/⌘+wheel, and ctrl/⌘+`+`/`-`/`0`; the CSS baseline uses `pan-x pan-y` so
+single-finger scrolling still works. Unmodified `+`/`-`/`0` remain the canvas's
+own zoom. ADR 0023 records the accessibility trade-off.
 
 `drawing.ts` builds the drawing session and exposes the two things the app needs —
 a tool router for input and a `DrawingSession` for the frame body. Its rules:

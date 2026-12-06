@@ -45,7 +45,7 @@ export const SWATCH_CSS = `
   display: grid;
   place-items: center;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .swatch:focus-visible {
   outline: 3px solid ${PALETTE_SWATCH_RING_HEX};

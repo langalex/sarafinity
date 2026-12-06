@@ -10,9 +10,11 @@
  * - **Zoom is about the viewport center, not the pointer.** A keyboard has no
  *   pointer position; inventing one (say, the last mouse position) makes the
  *   result unpredictable after a mouse gesture.
- * - **ctrl/meta combinations are passed through untouched** so browser shortcuts
- *   (ctrl+`+` to zoom the page, cmd+arrow) keep working. The canvas must not
- *   swallow them.
+ * - **ctrl/meta combinations are passed through untouched** so browser
+ *   shortcuts (cmd+arrow, ctrl+p) keep working. Page zoom is the one exception:
+ *   the app-wide guard in `app/zoom-guard.ts` claims ctrl/meta with `+`, `-`,
+ *   or `0`, because browser zoom would crop the fixed-position chrome. The
+ *   canvas itself must not swallow any of them.
  */
 
 import type { CameraState } from '../camera/transform.ts';

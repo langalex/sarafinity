@@ -42,7 +42,7 @@ const BUTTON_CSS = `
   gap: 4px;
   place-content: center;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   z-index: 20;
 }
 .gallery-button:focus-visible {

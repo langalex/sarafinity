@@ -45,6 +45,7 @@ import {
 } from './app-boot.ts';
 import { createDrawingApp } from './drawing-app.ts';
 import { createGalleryApp } from './gallery-app.ts';
+import { preventBrowserZoom } from './zoom-guard.ts';
 
 /** Tile cache budget: plan §5.3 default, to be validated against M0-7's ceiling. */
 const TILE_CACHE_BYTES = 64 * 1024 * 1024;
@@ -96,10 +97,15 @@ export function boot(): () => void {
   if (root === null) {
     throw new Error('bootstrap: #app element is missing from index.html');
   }
+  // Installed before either route mounts: browser zoom changes the coordinate
+  // space the fixed chrome and the camera both assume, so neither route may be
+  // reachable without it (plan §8.1, §8.3).
+  const detachZoomGuard = preventBrowserZoom();
   const params = new URLSearchParams(location.search);
   if (params.get('view') === 'gallery') {
     const gallery = createGalleryApp({ root });
     return () => {
+      detachZoomGuard();
       gallery.dispose();
     };
   }
@@ -119,6 +125,7 @@ export function boot(): () => void {
   });
   app.scheduler.requestFrame();
   return () => {
+    detachZoomGuard();
     detachHudToggle();
     app.input.dispose();
     app.detachUi();
