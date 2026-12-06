@@ -45,7 +45,7 @@ repository's engineering rules apply without extra configuration.
 
 The committed `opencode.json` at the repository root disables OpenCode's
 formatter (`vp fmt` is the only formatter, AGENTS.md §11), session sharing, and
-update checks. See [ADR 0012](../docs/adr/0012-devcontainer-opencode.md).
+update checks. See [ADR 0015](../docs/adr/0015-devcontainer-opencode.md).
 
 ## Connect from the host
 
@@ -130,7 +130,7 @@ lifecycle scripts by default, and the package's `postinstall` is what places the
 platform binary — blocked, the install still exits 0 and `opencode` then exits 1
 with "opencode-ai's postinstall script was not run". `setup-opencode.sh`
 therefore checks `opencode --version` rather than trusting npm's exit code. See
-[ADR 0012](../docs/adr/0012-devcontainer-opencode.md).
+[ADR 0015](../docs/adr/0015-devcontainer-opencode.md).
 
 Playwright's browser download alone is not enough: Chromium links against system
 libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the

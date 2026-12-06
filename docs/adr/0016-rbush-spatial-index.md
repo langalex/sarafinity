@@ -1,4 +1,4 @@
-# 0003 — rbush for the in-memory spatial index, fast-check for property tests
+# 0016 — rbush for the in-memory spatial index, fast-check for property tests
 
 - Status: accepted
 - Date: 2026-11-29

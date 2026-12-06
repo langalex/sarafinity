@@ -7,7 +7,7 @@
 set -euo pipefail
 
 # OpenCode version. Pinned so every agent working in this repository runs the
-# same binary; see docs/adr/0012-devcontainer-opencode.md.
+# same binary; see docs/adr/0015-devcontainer-opencode.md.
 OPENCODE_VERSION="1.19.6"
 
 # npm 12 blocks lifecycle scripts for packages not on an allowlist, and this

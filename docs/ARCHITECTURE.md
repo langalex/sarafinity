@@ -28,7 +28,7 @@ bench, and:
   whole-stroke erase path (query → exact hit test → remove → inverse op).
 - **`src/render/`** additions — the scene rasterizer, tile draw plans, overlay
   stroke rendering, the eraser cursor, and dirty-tile invalidation.
-- **ADR 0003** — rbush and fast-check were added, verified, and recorded.
+- **ADR 0016** — rbush and fast-check were added, verified, and recorded.
 - **ADR 0004** — dirty-tile invalidation: eager at the commit-time LOD and its
   cached ancestors, lazy elsewhere.
 - **`src/ui/`** — the colour tray (M2-11): the fixed palette as real buttons that

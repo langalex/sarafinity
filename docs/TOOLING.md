@@ -89,12 +89,12 @@ carry no ADR:
 | `@sveltejs/vite-plugin-svelte` | 7.3.2   | Svelte compile for Vite 8.                                                                    |
 | `@playwright/test`             | 1.65.1  | plan §12.1 integration, golden, a11y.                                                         |
 | `@types/node`                  | 26.6.11 | `playwright.config.ts` reads `process.env`; type-only, zero bundle cost.                      |
-| `rbush`                        | 4.0.1   | Plan §6.3 spatial index. Runtime dep, MIT, one transitive (`quickselect`, ISC). See ADR 0003. |
+| `rbush`                        | 4.0.1   | Plan §6.3 spatial index. Runtime dep, MIT, one transitive (`quickselect`, ISC). See ADR 0016. |
 | `@types/rbush`                 | 4.0.0   | Types for the above; dev-only.                                                                |
-| `fast-check`                   | 4.5.0   | Plan §12.1 property tests. Dev-only, zero bundle cost. See ADR 0003.                          |
+| `fast-check`                   | 4.5.0   | Plan §12.1 property tests. Dev-only, zero bundle cost. See ADR 0016.                          |
 
 `rbush`, `@types/rbush`, and `fast-check` were added with explicit approval
-(AGENTS.md §12/§17) and recorded in ADR 0003.
+(AGENTS.md §12/§17) and recorded in ADR 0016.
 
 `@types/node` was added with explicit approval (AGENTS.md §17). Note that
 `exactOptionalPropertyTypes` is enabled, so an optional config property cannot be
@@ -174,9 +174,9 @@ run inside an existing container is enough to upgrade in place. Playwright's
 version is `@playwright/test` in `package.json`, not a pin in the script.
 
 Both devcontainer decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for
-the daemon and [0012](adr/0012-devcontainer-opencode.md) for OpenCode (it records
+the daemon and [0015](adr/0015-devcontainer-opencode.md) for OpenCode (it records
 why the install needs `--allow-scripts` on npm 12). ADR
-[0003](adr/0003-devcontainer-claude-code.md) is superseded by 0012 and kept for
+[0003](adr/0003-devcontainer-claude-code.md) is superseded by 0015 and kept for
 history. Host-side daemon registration and the port mapping are in
 `.devcontainer/README.md`.
 

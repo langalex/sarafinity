@@ -1,4 +1,4 @@
-# 0012 — Install the OpenCode CLI in the devcontainer
+# 0015 — Install the OpenCode CLI in the devcontainer
 
 - Status: accepted
 - Date: 2026-12-06
