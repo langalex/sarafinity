@@ -5,8 +5,6 @@ import {
   MIN_LOD,
   TILE_SIZE_PX,
   ancestorsOf,
-  decodeTileKey,
-  encodeTileKey,
   idealLod,
   parentTile,
   tileKeyAt,
@@ -16,76 +14,17 @@ import {
 } from './tile-key.ts';
 import { viewportWorldRect } from './viewport.ts';
 
-describe('encodeTileKey / decodeTileKey', () => {
-  it('round-trips a representative key', () => {
-    const key = encodeTileKey(12, -7, 3);
-    expect(decodeTileKey(key)).toEqual({ i: 12, j: -7, lod: 3 });
+describe('the LOD pyramid range', () => {
+  it('reaches deep enough for the 16384x zoom ceiling at a retina density', () => {
+    // ADR 0012: the ceiling is 16384x. At dpr 3 that is log2(49152), whose
+    // floor is 15, so the pyramid must cover lod 15.
+    expect(MAX_LOD).toBe(15);
   });
 
-  it('round-trips the origin', () => {
-    expect(decodeTileKey(encodeTileKey(0, 0, 0))).toEqual({ i: 0, j: 0, lod: 0 });
-  });
-
-  it('round-trips negative indices, which are valid west/north of the origin', () => {
-    expect(decodeTileKey(encodeTileKey(-5, -9, 2))).toEqual({ i: -5, j: -9, lod: 2 });
-  });
-
-  it('round-trips extremes without losing precision', () => {
-    const key = encodeTileKey(524287, -524288, 9);
-    expect(decodeTileKey(key)).toEqual({ i: 524287, j: -524288, lod: 9 });
-  });
-
-  it('produces distinct keys for distinct tuples', () => {
-    const keys = new Set([
-      encodeTileKey(1, 0, 0),
-      encodeTileKey(0, 1, 0),
-      encodeTileKey(0, 0, 1),
-      encodeTileKey(-1, 0, 0),
-    ]);
-    expect(keys.size).toBe(4);
-  });
-
-  it('keeps every key inside the safe-integer range so a Map key survives', () => {
-    // 524288 is deliberately absent: it is out of the addressable range and
-    // rejected above, since aliasing it would draw the wrong tile.
-    for (const [i, j, lod] of [
-      [524287, -524288, 9],
-      [-524288, 524287, 9],
-      [0, 0, 0],
-      [524287, 524287, 9],
-    ] as const) {
-      const key = encodeTileKey(i, j, lod);
-      expect(Number.isSafeInteger(key)).toBe(true);
-    }
-  });
-
-  it('rejects an index outside the packed range instead of aliasing another tile', () => {
-    expect(() => encodeTileKey(524288, 0, 0)).toThrow(/out of range/);
-    expect(() => encodeTileKey(0, -524289, 0)).toThrow(/out of range/);
-    expect(() => encodeTileKey(0, 0, MAX_LOD + 1)).toThrow(/out of range/);
-    expect(() => encodeTileKey(0, 0, MIN_LOD - 1)).toThrow(/out of range/);
-  });
-
-  it('round-trips a coarser-than-base tile, which zoom-out needs', () => {
-    // Below 1x a LOD-0 tile would be drawn smaller than it was rasterized;
-    // the pyramid therefore extends downward and those keys must survive the
-    // pack round-trip like any other.
-    const key = encodeTileKey(-3, 5, -2);
-    expect(decodeTileKey(key)).toEqual({ i: -3, j: 5, lod: -2 });
-  });
-
-  it('keeps every coarser-than-base key non-negative and safely integral', () => {
-    for (let lod = MIN_LOD; lod <= 0; lod += 1) {
-      const key = encodeTileKey(-7, 11, lod);
-      expect(key, `lod ${String(lod)} must not produce a negative Map key`).toBeGreaterThanOrEqual(
-        0,
-      );
-      expect(Number.isSafeInteger(key)).toBe(true);
-    }
-  });
-
-  it('rejects a fractional index rather than truncating silently', () => {
-    expect(() => encodeTileKey(1.5, 0, 0)).toThrow(/out of range/);
+  it('still reaches the 0.02x zoom floor', () => {
+    // Unchanged from the M1 pyramid: the coarsest level is derived from the
+    // zoom floor, and the zoom range's lower bound did not move.
+    expect(MIN_LOD).toBe(Math.floor(Math.log2(0.02)));
   });
 });
 
@@ -108,6 +47,20 @@ describe('tileKeyAt', () => {
     // lod 1 → 256 world units per tile.
     expect(tileKeyAt(256, 0, 1)).toEqual({ i: 1, j: 0, lod: 1 });
     expect(tileKeyAt(255.9, 0, 1)).toEqual({ i: 0, j: 0, lod: 1 });
+  });
+
+  it('keeps an index exact past the old 20-bit packing limit', () => {
+    // ADR 0012: a packed 53-bit key held two 20-bit indices and a 4-bit lod.
+    // Deep zoom needs indices in the tens of millions; they must not be clamped
+    // to a stranger's tile (which would paint the wrong content silently).
+    const tile = tileKeyAt(1_000_000, -1_000_000, 16);
+    expect(tile).toEqual({ i: 128_000_000, j: -128_000_000, lod: 16 });
+  });
+
+  it('returns an integral address for a fractional world coordinate at deep zoom', () => {
+    const tile = tileKeyAt(0.000_123, 0.000_456, 16);
+    expect(Number.isInteger(tile.i)).toBe(true);
+    expect(Number.isInteger(tile.j)).toBe(true);
   });
 });
 
@@ -189,12 +142,16 @@ describe('idealLod', () => {
     expect(idealLod({ ...base, zoom: 0.02, dpr: 2 })).toBe(-5);
   });
 
-  it('clamps to the plan maximum of lod 9', () => {
-    expect(idealLod({ ...base, zoom: 256, dpr: 2 })).toBe(9);
+  it('clamps to the pyramid maximum at the zoom ceiling', () => {
+    // 16384 x 2 is exactly 2^15, so a retina display at the ceiling lands on
+    // MAX_LOD; nothing at or below the ceiling needs a coarser clamp.
+    expect(idealLod({ ...base, zoom: 16_384, dpr: 2 })).toBe(MAX_LOD);
+    expect(idealLod({ ...base, zoom: 16_384, dpr: 3 })).toBe(MAX_LOD);
+    expect(idealLod({ ...base, zoom: 100_000, dpr: 4 })).toBe(MAX_LOD);
   });
 
   it('never returns a negative-or-fractional lod outside the supported range', () => {
-    for (const zoom of [0.02, 0.5, 1, 1.5, 3, 17, 256]) {
+    for (const zoom of [0.02, 0.5, 1, 1.5, 3, 17, 256, 4096, 16_384]) {
       const lod = idealLod({ ...base, zoom });
       expect(Number.isInteger(lod), `lod must be integral at zoom ${String(zoom)}`).toBe(true);
       expect(lod, `lod must not go below MIN_LOD at zoom ${String(zoom)}`).toBeGreaterThanOrEqual(
@@ -314,6 +271,34 @@ describe('visibleTiles', () => {
     expect(tiles.length).toBeLessThan(400);
   });
 
+  it('enumerates distinct far-corner tiles at the zoom ceiling instead of one clamped tile', () => {
+    // ADR 0012 regression: the old 20-bit packed index clamped every tile near
+    // world (1e6, 1e6) to the same address, so the viewport painted one tile.
+    const ceiling: CameraState = {
+      ...camera,
+      centerWorldX: 1_000_000,
+      centerWorldY: 1_000_000,
+      zoom: 16_384,
+      dpr: 2,
+    };
+    const tiles = visibleTiles(ceiling, 0);
+    const addresses = new Set(tiles.map((tile) => `${tile.i},${tile.j}`));
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(addresses.size).toBe(tiles.length);
+  });
+
+  it('keeps the visible set bounded at the zoom ceiling, so the cache can hold it', () => {
+    const budgetTiles = 64;
+    const ceiling: CameraState = {
+      ...camera,
+      zoom: 16_384,
+      viewportWidthPx: 1366,
+      viewportHeightPx: 1024,
+      dpr: 2,
+    };
+    expect(visibleTiles(ceiling, 1).length).toBeLessThan(budgetTiles);
+  });
+
   it('rejects a negative or fractional overscan', () => {
     expect(() => visibleTiles(camera, -1)).toThrow(/overscan/);
     expect(() => visibleTiles(camera, 1.5)).toThrow(/overscan/);
@@ -336,7 +321,7 @@ describe('visibleTiles', () => {
       // A geometric sweep catches an off-by-one at a LOD boundary that round
       // zoom values would step over.
       for (let step = 0; step <= 60; step += 1) {
-        const zoom = 0.02 * (256 / 0.02) ** (step / 60);
+        const zoom = 0.02 * (16_384 / 0.02) ** (step / 60);
         const camera = {
           centerWorldX: 0,
           centerWorldY: 0,

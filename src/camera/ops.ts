@@ -23,7 +23,7 @@ import { isEmptyWorldRect, type WorldRect } from '../shared/geometry.ts';
  * @param camera - The camera before the gesture.
  * @param anchorXPx - Anchor x in CSS pixels relative to the viewport.
  * @param anchorYPx - Anchor y in CSS pixels relative to the viewport.
- * @param targetZoom - The requested absolute zoom (not a delta); clamped per A5.
+ * @param targetZoom - The requested absolute zoom (not a delta); clamped per A5 and ADR 0012.
  * @returns The zoomed camera with the anchor pinned.
  */
 export function zoomToCursor(

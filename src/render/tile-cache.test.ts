@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { encodeTileKey, type TileKey } from './tile-key.ts';
+import type { TileKey } from './tile-key.ts';
 import { TileCache, tileByteSize } from './tile-cache.ts';
 
 /** Minimal stand-in for an ImageBitmap: the cache only needs `close`. */
@@ -13,10 +13,6 @@ function fakeBitmap(): ImageBitmap & { closed: boolean } {
     },
   };
   return bitmap;
-}
-
-function key(i: number, j: number, lod: number): number {
-  return encodeTileKey(i, j, lod);
 }
 
 function tile(overrides: Partial<TileKey> = {}): TileKey {
@@ -110,7 +106,7 @@ describe('TileCache', () => {
     const cache = new TileCache(tileByteSize(512));
     const pinned = fakeBitmap();
     cache.set(tile({ i: 0 }), pinned);
-    cache.pin(key(0, 0, 0));
+    cache.pin(tile({ i: 0 }));
     cache.set(tile({ i: 1 }), fakeBitmap());
     expect(cache.get(tile({ i: 0 }))).toBe(pinned);
     expect(pinned.closed).toBe(false);
@@ -229,12 +225,23 @@ describe('TileCache', () => {
     expect(cache.size()).toBe(2);
   });
 
+  it('keeps a pin across a replacement, so the frame being built stays drawable', () => {
+    const cache = new TileCache(tileByteSize(512));
+    const replacement = fakeBitmap();
+    cache.set(tile({ i: 0 }), fakeBitmap());
+    cache.pin(tile({ i: 0 }));
+    // The frame rasterizes the same address again before it is composited.
+    cache.set(tile({ i: 0 }), replacement);
+    cache.set(tile({ i: 1 }), fakeBitmap());
+    expect(cache.get(tile({ i: 0 }))).toBe(replacement);
+  });
+
   it('unpinning makes a tile evictable again', () => {
     const cache = new TileCache(tileByteSize(512));
     const pinned = fakeBitmap();
     cache.set(tile({ i: 0 }), pinned);
-    cache.pin(key(0, 0, 0));
-    cache.unpin(key(0, 0, 0));
+    cache.pin(tile({ i: 0 }));
+    cache.unpin(tile({ i: 0 }));
     cache.set(tile({ i: 1 }), fakeBitmap());
     expect(pinned.closed).toBe(true);
   });
@@ -247,9 +254,9 @@ describe('TileCache', () => {
     const a = fakeBitmap();
     const b = fakeBitmap();
     cache.set(tile({ i: 0 }), a);
-    cache.pin(key(0, 0, 0));
+    cache.pin(tile({ i: 0 }));
     cache.set(tile({ i: 1 }), b);
-    cache.pin(key(1, 0, 0));
+    cache.pin(tile({ i: 1 }));
     cache.setBudget(tileByteSize(512));
     expect(cache.get(tile({ i: 0 }))).toBe(a);
     expect(cache.get(tile({ i: 1 }))).toBe(b);

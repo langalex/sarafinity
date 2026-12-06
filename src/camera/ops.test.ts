@@ -30,9 +30,21 @@ describe('zoomToCursor', () => {
     expect(after.yWorld).toBeCloseTo(before.yWorld, 3);
   });
 
-  it('clamps the zoom to the plan A5 maximum while still pinning the cursor', () => {
-    const zoomed = zoomToCursor(camera, 300, 300, 1000);
-    expect(zoomed.zoom).toBe(256);
+  it('pins the cursor at the deep-zoom ceiling', () => {
+    // ADR 0012: 16384x is reachable, and the anchor must still not slide. The
+    // tolerance is one device pixel's worth of world units at this zoom.
+    const deep: CameraState = { ...camera, centerWorldX: 123.456, centerWorldY: -789.01 };
+    const before = screenToWorld(deep, 300, 300);
+    const zoomed = zoomToCursor(deep, 300, 300, 16_384);
+    const after = screenToWorld(zoomed, 300, 300);
+    expect(zoomed.zoom).toBe(16_384);
+    expect(after.xWorld).toBeCloseTo(before.xWorld, 6);
+    expect(after.yWorld).toBeCloseTo(before.yWorld, 6);
+  });
+
+  it('clamps the zoom to the ADR 0012 maximum while still pinning the cursor', () => {
+    const zoomed = zoomToCursor(camera, 300, 300, 100_000);
+    expect(zoomed.zoom).toBe(16_384);
     const before = screenToWorld(camera, 300, 300);
     const after = screenToWorld(zoomed, 300, 300);
     expect(after.xWorld).toBeCloseTo(before.xWorld, 9);
@@ -102,9 +114,9 @@ describe('fitToContent', () => {
     expect(fitted.zoom).toBeCloseTo(1.0, 9);
   });
 
-  it('clamps an enormous fit to the plan A5 maximum', () => {
+  it('clamps an enormous fit to the ADR 0012 maximum', () => {
     const tiny = { minXWorld: 0, minYWorld: 0, maxXWorld: 0.001, maxYWorld: 0.001 };
-    expect(fitToContent(camera, tiny).zoom).toBe(256);
+    expect(fitToContent(camera, tiny).zoom).toBe(16_384);
   });
 
   it('centers a zero-area rect without changing zoom', () => {
