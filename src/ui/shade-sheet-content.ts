@@ -44,7 +44,7 @@ export function choose(context: ChooseWith, hex: string): void {
  *
  * @param settings - The store the sheet edits.
  * @param onChoose - Receives the chosen hex.
- * @returns The tint/shade group, the grey group, and the recents group if any.
+ * @returns The tint/shade group, and the recents group if any.
  */
 export function buildSheetContent(
   settings: ToolSettingsStore,
@@ -52,18 +52,7 @@ export function buildSheetContent(
 ): HTMLElement[] {
   const values = settings.forTool(settings.activeTool());
   const entries = buildShadeSheet(values.colorHex, paletteNameFor(values.colorHex));
-  const groups = [
-    buildGroup(
-      'Tints and shades',
-      entries.filter((entry) => entry.role !== 'gray'),
-      onChoose,
-    ),
-    buildGroup(
-      'Greys',
-      entries.filter((entry) => entry.role === 'gray'),
-      onChoose,
-    ),
-  ];
+  const groups = [buildGroup('Tints and shades', entries, onChoose)];
   const recents = buildRecents(settings.recents().entries(), onChoose);
   if (recents !== null) {
     groups.push(recents);
@@ -95,7 +84,7 @@ function buildGroup(
   heading.setAttribute('aria-hidden', 'true');
 
   const row = document.createElement('div');
-  row.className = entries[0]?.role === 'gray' ? 'shade-row shade-row-gray' : 'shade-row';
+  row.className = 'shade-row';
   for (const entry of entries) {
     row.append(
       createSwatch(

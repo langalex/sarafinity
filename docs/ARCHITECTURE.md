@@ -55,9 +55,9 @@ work. `p` and `e` switch between the pen and the whole-stroke eraser, which
 removes any stroke its probe touches and is undoable like a commit. The colour
 tray (M2-11) is docked at the bottom: one tap selects a palette swatch for the
 active tool, and `1`–`9`/`0` do the same from the keyboard. The chip above the
-tray shows the active colour and opens a shade sheet of five tints, five shades,
-and a grayscale row, with a recents row that appears once a shade has been used
-(M2-12). A settings bar at bottom-left carries the size slider — shown as a
+tray shows the active colour and opens a shade sheet of five tints and five
+shades of that hue, with a recents row that appears once a shade has been used
+(M2-12). Blacks and greys live in the palette rather than the sheet. A settings bar at bottom-left carries the size slider — shown as a
 circle drawn at exactly the tool's width, colour, and opacity — and the pen
 presets for whichever tool is active, and persists per tool (M2-14). There is no
 opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
@@ -379,7 +379,7 @@ The pieces and their responsibilities:
 | `palette-tray.ts` | the fixed palette (M2-11) as a `role="toolbar"` of named buttons, with `1`–`9`/`0` shortcuts; a bottom dock in portrait, a left rail in landscape, with `aria-orientation` following the layout |
 | `current-colour-chip.ts` | the always-visible active-colour button; shows the ink, opens the sheet (M2-11, M2-12) |
 | `shade-sheet.ts` | the sheet's open/close lifecycle: `role="dialog"`, Escape, outside-tap, focus return |
-| `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
+| `shade-sheet-content.ts` | builds the tint/shade and recents groups; a tap writes colour, records a recent, closes |
 | `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
 | `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
@@ -762,8 +762,8 @@ Two directions are worth naming because they are one step away from a cycle:
   the golden-image harness, which still does not exist; the pixel promise is
   currently covered by the Playwright colour assertions instead.
 - **Print gamut (M2-13):** `tool-settings/print-gamut.test.ts` asserts every
-  palette colour, every derived shade, and the grayscale row inside a CIELAB
-  chroma bound (ADR 0010), and that neon sRGB colours fail it. This is the
+  palette colour and every derived shade inside a CIELAB chroma bound (ADR 0010),
+  and that neon sRGB colours fail it. This is the
   "print-safe subset" check the plan asks for without a colour-management
   dependency.
 - **No canvas raster harness exists yet.** The rasterizer is asserted through its
