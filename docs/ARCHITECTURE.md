@@ -58,8 +58,10 @@ active tool, and `1`–`9`/`0` do the same from the keyboard. The chip above the
 tray shows the active colour and opens a shade sheet of five tints and five
 shades of that hue, with a recents row that appears once a shade has been used
 (M2-12). Blacks and greys live in the palette rather than the sheet. A settings bar at bottom-left carries the size slider — shown as a
-circle drawn at exactly the tool's width, colour, and opacity — and the pen
-presets for whichever tool is active, and persists per tool (M2-14). There is no
+circle drawn at exactly the tool's width, colour, and opacity — and the four pen
+presets (ink, pencil, marker, and the calligraphic nib, ADR 0019) for whichever
+tool is active, as **icon buttons** whose accessible names stay the preset names.
+It persists per tool (M2-14). There is no
 opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
 are hidden until a triple-tap reveals both (ADR 0014). The **Images** button
 top-right opens the gallery: previews with creation and last-access dates, sorted
@@ -176,7 +178,8 @@ path while the ops stay individually testable.
 | `tile-draw-plan.ts` | pure paint list: z-order, style batching, missing-style report |
 | `scene-rasterizer.ts` | the `Path2D` adapter that fills a draw plan into a tile |
 | `thumbnail.ts` | fit a whole drawing onto a gallery preview and paint it |
-| `overlay-stroke.ts` | the in-progress stroke on the overlay canvas |
+| `overlay-stroke.ts` | the in-progress stroke on the overlay canvas, as the committed outline |
+| `outline-stroke.ts` | builds the preview outline through the rasterizer's own assembly and fills it |
 | `overlay-cursor.ts` | the eraser's radius ring, sized by its true world radius |
 
 Load-bearing rules:
@@ -225,8 +228,17 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
   self-intersection (§7.1): a stroke crossing itself fills its crossings rather
   than punching holes.
 - **The overlay is CSS pixels with `dpr` applied once** by `setTransform`, the same
-  rule as the compositor. The preview is a simple vector polyline, not the
-  committed outline: it is redrawn every frame and must stay cheap.
+  rule as the compositor.
+- **The preview is the committed outline, not a polyline.** `overlay-stroke.ts`
+  draws through `outlineForPreview` (`render/outline-stroke.ts`), which builds the
+  same outline the tile rasterizer does — via the shared `outlineOptionsFor`, so
+  the pressure floor, the nib's direction law, and the origin-relative coordinate
+  frame (ADR 0012) are identical — and fills it with the nonzero rule. It is
+  redrawn every frame and is *not* resampled or smoothed (that would lag the
+  pointer), but the width laws run, so the ink under the pen is the ink that
+  commits. A constant-width `stroke()` cannot express a pressure taper or a
+  direction-dependent nib, and previewing one made a nib stroke look like a
+  full-width bar that snapped to a hairline at pen-up (ADR 0022).
 - **The eraser's reach is its own size setting.** The probe radius is the eraser
   tool's `widthPx` read as an on-screen diameter and divided by the live zoom
   (`app/eraser-radius.ts`), so the ring under the finger is the same physical
@@ -379,9 +391,11 @@ The pieces and their responsibilities:
 | `palette-tray.ts` | the fixed palette (M2-11) as a `role="toolbar"` of named buttons, with `1`–`9`/`0` shortcuts; a bottom dock in portrait, a left rail in landscape, with `aria-orientation` following the layout |
 | `current-colour-chip.ts` | the always-visible active-colour button; shows the ink, opens the sheet (M2-11, M2-12) |
 | `shade-sheet.ts` | the sheet's open/close lifecycle: `role="dialog"`, Escape, outside-tap, focus return |
-| `shade-sheet-content.ts` | builds the tint/shade and recents groups; a tap writes colour, records a recent, closes |
-| `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
+| `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
+| `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus icon preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
 | `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
+| `tool-preset-icon.ts` | the per-preset glyphs — vendored Lucide/Phosphor artwork, normalised to 24×24 and one paint channel (ADR 0020) — as markup (for tests) and as real SVG-namespace elements (for the bar); the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
+| `icons/` | vendored third-party SVG icons with their upstream `LICENSE` files and a provenance README (ADR 0020); not generated, not edited by hand |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
@@ -525,7 +539,8 @@ and nothing in the scene reaches toward rendering, UI, or persistence.
 | `index/spatial-index.ts` | the rbush wrapper and its validation |
 | `pen/spline.ts` | centripetal Catmull–Rom, single- and multi-channel |
 | `pen/resample.ts` | uniform arc-length resampling |
-| `pen/outline.ts` | variable-width closed outline polygon |
+| `pen/outline.ts` | variable-width closed outline polygon; pressure, taper, and the calligraphic nib (`widthFactorAt`) as the width laws |
+| `presets.ts` | the pen presets (ink, pencil, marker, nib) as data: opacity, blend, pressure floor, and the nib face |
 | `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke` |
 | `hit-test.ts` | exact probe-vs-ink distance test, plus the query rect that feeds it |
 
@@ -566,6 +581,28 @@ Load-bearing rules:
 - **The stroke bbox comes from the outline**, so it covers the ink rather than
   the centreline, and it is derived from the float32-rounded geometry so the
   stored points cannot fall outside the stored bbox.
+- **A preset can change geometry, and the bbox and the rasterizer must agree.**
+  The nib preset makes width depend on the direction of travel
+  (`widthFactorAt`: the stroke's normal projected onto the nib face, floored at a
+  hairline). Because the outline is rebuilt from the stored centreline at raster
+  time, `pen/stroke.ts` (bbox) and `render/stroke-path.ts` (tile fill) both pass
+  the preset's `pressureFloor` **and** `nib`, or a calligraphic stroke would be
+  measured at one width and painted at another, clipping at a tile seam. The
+  nib's width is a pure function of the stored points, so the committed stroke
+  rasterizes identically at every LOD, after a reload, and on print.
+- **The nib measures a heading, not a chord.** `nibFactorAt` projects the **sum of
+  the unit chords over a window of ±8 resampled vertices** (about 16 device
+  pixels) onto the nib face, not the single outgoing chord. The centreline is
+  resampled to roughly one vertex per device pixel, so a sub-pixel wobble in the
+  input — a hand tremor, or the quantisation of a mouse event — swings one chord
+  along the nib's thin axis and the next across it. A per-chord law turns that
+  into a stroke whose width ripples by more than 2× from vertex to vertex: the
+  committed line looks jittery even though every vertex is individually correct.
+  Summing unit chords over the window recovers the direction the hand was drawing
+  in, while still letting a real turn re-orient the nib over that distance. The
+  window is clamped (not shrunk) at the stroke's ends so a quantised pen-lift
+  chord cannot decide the width of the cap. `src/scene/pen/nib-width.test.ts`
+  pins the ripple bound.
 - **Hit testing is a second pass, not a bbox test.** A diagonal stroke's bbox
   holds a large empty triangle, so erasing on a bbox hit would delete ink the
   user never touched. `hitTestStroke` measures the distance from the probe to the

@@ -124,6 +124,14 @@ export class PenTool {
    * hot-loop allocation invariant 6 forbids (AGENTS.md §10).
    */
   private preview: number[] = [];
+  /**
+   * The preview's pressure channel, one value per preview point.
+   *
+   * Parallel to {@link preview} and maintained with it so the overlay can rebuild
+   * the preset's real geometry each frame without walking `samples` (which would
+   * allocate per point per frame — AGENTS.md §10).
+   */
+  private previewPressuresBuffer: number[] = [];
 
   constructor(options: PenToolOptions) {
     if (!Number.isFinite(options.widthWorld) || options.widthWorld <= 0) {
@@ -242,6 +250,25 @@ export class PenTool {
     return this.preview;
   }
 
+  /**
+   * The in-progress stroke's pressure channel, one value per preview point.
+   *
+   * The overlay needs it to preview the preset's geometry: without pressure the
+   * preview would be a constant-width line, so a pressure-tapered or
+   * direction-dependent stroke (the nib, M2-10) would change shape at pen-up —
+   * the ink you see while drawing must be the ink you get. Returns `undefined`
+   * for a stroke with no pressure channel (a mouse or a flat preset), which the
+   * outline builder treats as full width.
+   *
+   * @returns One value per preview point, or `undefined` when there is none.
+   */
+  previewPressures(): readonly number[] | undefined {
+    if (!this.hasPressure) {
+      return undefined;
+    }
+    return this.previewPressuresBuffer;
+  }
+
   /** Runs the geometry pipeline over a completed gesture. */
   private build(samples: readonly PenSample[]): PenStroke {
     const { id, layerId, z, styleId, widthWorld, seed, preset } = {
@@ -276,6 +303,10 @@ export class PenTool {
     const pressure = this.resolvePressure(sample);
     this.samples.push(pressure === undefined ? sample : { ...sample, pressure });
     this.preview.push(sample.xWorld, sample.yWorld);
+    // One entry per preview point, so the two channels stay index-aligned. A
+    // stroke with no pressure channel still records full width here; the getter
+    // hides it so callers cannot mistake it for stylus data.
+    this.previewPressuresBuffer.push(pressure ?? 1);
   }
 
   /**
@@ -317,6 +348,7 @@ export class PenTool {
   private reset(): void {
     this.samples = [];
     this.preview = [];
+    this.previewPressuresBuffer = [];
     this.active = false;
     this.hasPressure = false;
     this.lastPressure = 0;

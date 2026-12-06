@@ -32,7 +32,7 @@
  */
 
 import { buildOutline, penPreset } from '../scene/index.ts';
-import type { PenStroke, StyleSpec } from '../scene/index.ts';
+import type { OutlineOptions, PenPresetId, PenStroke, StyleSpec } from '../scene/index.ts';
 import type { TileKey } from './tile-key.ts';
 import { tileWorldRect } from './tile-key.ts';
 import { worldRectIntersects } from '../shared/index.ts';
@@ -106,17 +106,12 @@ export function outlineInSpace(
   originXWorld: number,
   originYWorld: number,
 ): number[] {
-  const { xs, ys, pressure, origin: strokeOrigin } = stroke.geometry;
-  const points: number[] = [];
-  for (let index = 0; index < xs.length; index += 1) {
-    points.push(xs[index] ?? 0, ys[index] ?? 0);
-  }
-  const outline = buildOutline({
-    points,
-    widthWorld: style.widthWorld,
-    pressureFloor: penPreset(style.preset).pressureFloor,
-    ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
-  });
+  const { origin: strokeOrigin } = stroke.geometry;
+  // One assembly for every surface that paints a stroke (tiles, thumbnails, the
+  // live overlay): `outlineOptionsFor` owns which preset fields the rebuild sees,
+  // so a gallery preview cannot silently drop the nib the way a hand-copied
+  // option object would (ADR 0019, ADR 0022).
+  const outline = buildOutline(outlineOptionsFor(stroke, style.widthWorld, style.preset));
   if (outline.length === 0) {
     return outline;
   }
@@ -128,4 +123,54 @@ export function outlineInSpace(
     local.push((outline[index] ?? 0) + shiftX, (outline[index + 1] ?? 0) + shiftY);
   }
   return local;
+}
+
+/**
+ * Assembles the outline arguments from a stroke and its style's preset.
+ *
+ * Exported because it is the one rule that decides **what coordinate frame the
+ * outline is built in**: `stroke.geometry`'s stored offsets, which are relative
+ * to the stroke's own origin (ADR 0012). Anything that wants the stroke's shape
+ * — the tile rasterizer, and the live overlay preview — must call `buildOutline`
+ * with exactly these arguments and then translate the result. Passing absolute
+ * world coordinates instead is not a style choice: the direction noise floor is
+ * magnitude-relative, so at world 1e6 every chord of a deep-zoom stroke is
+ * treated as rounding noise and the stroke flattens.
+ *
+ * This is also the rebuild side of the contract in `pen/stroke.ts`: the
+ * commit-time bbox was measured from an outline built with the **same preset
+ * fields**, so a tile that dropped any of them (the pressure floor, or the nib's
+ * direction law) would paint outside the bbox the spatial index holds — a clipped
+ * edge at a tile seam — and a calligraphic stroke would come back as a round-nib
+ * band (M2-10).
+ *
+ * @param stroke - The stroke to outline.
+ * @param widthWorld - The style's base width.
+ * @param preset - The style's preset, if it has one.
+ * @param pressures - Overrides the stroke's stored pressure channel. Used by the
+ *   overlay, whose in-progress stroke is not a {@link PenStroke}.
+ * @returns Arguments for `buildOutline`.
+ */
+export function outlineOptionsFor(
+  stroke: PenStroke,
+  widthWorld: number,
+  preset: PenPresetId | undefined,
+  pressures?: readonly number[],
+): OutlineOptions {
+  const { xs, ys, pressure } = stroke.geometry;
+  const points: number[] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    points.push(xs[index] ?? 0, ys[index] ?? 0);
+  }
+  const spec = preset === undefined ? undefined : penPreset(preset);
+  const channel = pressures ?? (pressure === null ? undefined : Array.from(pressure));
+  return {
+    points,
+    widthWorld,
+    ...(spec === undefined ? {} : { pressureFloor: spec.pressureFloor }),
+    // The nib is geometry, not paint: a tile must rebuild the same
+    // direction-varying outline the commit-time bbox was measured from.
+    ...(spec === undefined || spec.nib === undefined ? {} : { nib: spec.nib }),
+    ...(channel === undefined ? {} : { pressures: channel }),
+  };
 }

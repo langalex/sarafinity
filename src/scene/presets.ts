@@ -22,12 +22,18 @@
  * - **Marker** — "constant-ish width, multiply blend at low alpha". Ink's
  *   geometry and floor, painted with `multiply`: two overlapping marker strokes
  *   darken each other, which is what a real highlighter does.
+ * - **Nib** — a calligraphic pen: a flat face whose stroke width depends on the
+ *   direction of travel. Up/right is a thin line, straight up is medium, and
+ *   up/left is the thickest. Unlike the other three its identity is *geometry*,
+ *   so it is the second preset field the pipeline consumes ({@link PenPreset.nib});
+ *   the paint is ink's.
  *
  * Deliberate boundaries:
  *
  * - **A closed set, not a plugin table.** Adding a preset is a product decision
  *   with golden images; the union makes a new one a compile error in every switch
- *   rather than a silently unknown string.
+ *   rather than a silently unknown string. The nib's width law lives in
+ *   `pen/outline.ts` (`widthFactorAt`), and its face direction is data here.
  * - **Velocity thinning is not implemented.** Plan §7.1 lists it for ink, but the
  *   sample timestamps it needs are carried and unused (`tools/pen-tool.ts`), and
  *   a velocity term without a device measurement to tune it is a number invented
@@ -41,10 +47,33 @@
  *   accumulation would not be.
  */
 
+import type { NibSpec } from './pen/outline.ts';
 import type { BlendMode } from './styles.ts';
 
+export type { NibSpec } from './pen/outline.ts';
+
 /** The presets v1 ships (plan §7.1). */
-export type PenPresetId = 'ink' | 'pencil' | 'marker';
+export type PenPresetId = 'ink' | 'pencil' | 'marker' | 'nib';
+
+/**
+ * The nib preset's thin axis: the screen's "up/right" diagonal, at 45°.
+ *
+ * The world frame is y-down, so up/right on screen is `(1, −1)`, and the face runs
+ * along it. `widthFactorAt` projects the stroke's normal onto the face, giving the
+ * three-way spread the tool is specified by, with no clamps reached:
+ *
+ * | travel | fraction of the setting |
+ * |---|---|
+ * | up/right | 0.00 → the hairline floor (thin) |
+ * | up | 0.71 (medium) |
+ * | up/left | 1.00 (thick) |
+ *
+ * The face is stored as a direction, not an angle, so `widthFactorAt` is
+ * arithmetic only — no trigonometry in the per-vertex loop that runs inside the
+ * tile raster budget. It is a line, not an arrow: a stroke drawn up/right and one
+ * drawn down/left are equally thin, because the projection is absolute.
+ */
+const NIB_FACE: NibSpec = { nibCos: Math.SQRT1_2, nibSin: -Math.SQRT1_2 };
 
 /** One preset's paint settings. */
 export interface PenPreset {
@@ -64,6 +93,13 @@ export interface PenPreset {
    * paper. This is the one preset field the geometry pipeline consumes.
    */
   readonly pressureFloor: number;
+  /**
+   * For a calligraphic preset, the nib face that makes width direction-dependent.
+   *
+   * Absent for the round-nib presets (ink, pencil, marker), which is why their
+   * width depends only on pressure. Present on `nib`.
+   */
+  readonly nib?: NibSpec;
 }
 
 /**
@@ -100,6 +136,18 @@ export const PEN_PRESETS: readonly PenPreset[] = [
     // Constant-ish width: a light touch still lays a broad band.
     pressureFloor: 0.35,
   },
+  {
+    id: 'nib',
+    name: 'Nib',
+    description: 'Calligraphic pen: thin when drawn up/right, thick up/left.',
+    // Ink's paint: a calligraphic pen is a shaped mark, not a translucent one.
+    opacity: 1,
+    blend: 'source-over',
+    // Ink's floor, because the nib supplies the width variation; pressure still
+    // narrows a light touch the way it does for ink.
+    pressureFloor: 0.35,
+    nib: NIB_FACE,
+  },
 ];
 
 /** Presets indexed by id, built once. */
@@ -134,7 +182,7 @@ export function penPreset(id: PenPresetId): PenPreset {
  * @returns True when it names a shipped preset.
  */
 export function isPenPresetId(value: unknown): value is PenPresetId {
-  return value === 'ink' || value === 'pencil' || value === 'marker';
+  return value === 'ink' || value === 'pencil' || value === 'marker' || value === 'nib';
 }
 
 /** The preset a fresh install starts with, and the default style's preset. */

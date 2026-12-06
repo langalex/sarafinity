@@ -158,13 +158,17 @@ export function buildPenStroke(
   const outline = buildOutline({
     points: toLocalPoints(geometry),
     widthWorld,
-    // Presets differ in how lightly they let the stroke taper (M2-10); the bbox
-    // must come from the same outline the rasterizer will rebuild, so the floor
-    // is applied here identically. Spread, not `pressureFloor: undefined`, because
+    // Presets differ in how lightly they let the stroke taper (M2-10) and in
+    // whether their width depends on direction (the nib). The bbox must come from
+    // the same outline the rasterizer will rebuild, so both are applied here
+    // identically. Spread, not explicit `undefined`, because
     // `exactOptionalPropertyTypes` makes an explicit undefined a type error.
     ...(options.preset === undefined
       ? {}
       : { pressureFloor: penPreset(options.preset).pressureFloor }),
+    ...(options.preset === undefined || penPreset(options.preset).nib === undefined
+      ? {}
+      : { nib: penPreset(options.preset).nib }),
     ...(geometry.pressure === null ? {} : { pressures: Array.from(geometry.pressure) }),
   });
   return {

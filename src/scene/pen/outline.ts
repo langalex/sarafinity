@@ -86,6 +86,22 @@ const FLOAT32_DIRECTION_NOISE = 2 ** -21;
  * quantised tail while keeping the per-vertex cost bounded on pathological input.
  */
 const MAX_LEG_LOOKAHEAD = 4;
+/**
+ * Half-width, in resampled vertices, of the window the nib's direction is
+ * averaged over (see {@link nibFactorAt}).
+ *
+ * The nib's width is a property of the *drawing direction*, and the centreline is
+ * resampled at about one vertex per device pixel. Measured chord by chord, a
+ * sub-pixel wobble in the input makes consecutive chords point along the nib's
+ * thin axis and across it in turn, so a straight calligraphic stroke paints as
+ * wide facets separated by hairline notches — which reads as a jittery, "janky"
+ * line even though every individual vertex is correct. Averaging the direction
+ * over a few pixels recovers the direction the hand was drawing in. Eight
+ * vertices either side covers about sixteen device pixels: short enough that a
+ * real turn re-orients the nib within a fraction of a CSS inch, long enough to
+ * swallow pointer jitter.
+ */
+const NIB_SMOOTH_STEPS = 8;
 
 /**
  * Width at a point, from base width and normalized pressure.
@@ -118,6 +134,26 @@ export function widthAt(
   return baseWidthWorld * Math.max(floor, clamped);
 }
 
+/**
+ * A calligraphic nib: a flat face whose stroke width depends on direction.
+ *
+ * The nib is a unit direction (`nibCos`, `nibSin`) along the broad face. A stroke
+ * travelling **along** that line is thin — the nib slides edge-on — and a stroke
+ * across it is full width. This is the width law the plan gives a pen as
+ * `width = baseWidth × f(pressure) × taper`, with one more factor, `f(angle)`.
+ *
+ * Stored as a direction rather than an angle so {@link widthFactorAt} is two
+ * multiplies and no trigonometry per vertex. The scene stores the resulting
+ * outline, so the nib's appearance never depends on which way the document was
+ * travelled afterwards — only on the direction each segment was drawn.
+ */
+export interface NibSpec {
+  /** Cosine of the nib face's direction, in the scene's coordinate frame. */
+  readonly nibCos: number;
+  /** Sine of the nib face's direction. */
+  readonly nibSin: number;
+}
+
 /** Inputs to {@link buildOutline}. */
 export interface OutlineOptions {
   /** Flat `[x0, y0, …]` centreline, already smoothed and resampled. */
@@ -132,6 +168,56 @@ export interface OutlineOptions {
   readonly cap?: CapStyle;
   /** Optional end taper, multiplying with pressure (M2-6). */
   readonly taper?: TaperOptions;
+  /** Optional calligraphic nib; when present the width varies with direction. */
+  readonly nib?: NibSpec;
+  /**
+   * Smallest multiple of the base width a nib stroke keeps when it travels
+   * exactly along the nib's thin axis — a hairline rather than a gap.
+   */
+  readonly nibFloor?: number;
+}
+
+/**
+ * The default floor for a nib stroke (see {@link OutlineOptions.nibFloor}).
+ *
+ * A flat face has zero width when seen edge-on; a committed stroke with a
+ * zero-width vertex would let the outline pinch shut and read as a gap. Ten
+ * percent is one device pixel of a 10 px stroke, so an "edge-on" calligraphic line
+ * still shows as a fine line and never disappears.
+ */
+export const DEFAULT_NIB_FLOOR = 0.1;
+
+/**
+ * Width multiplier for a stroke segment travelling in `(dirX, dirY)`.
+ *
+ * The stroke's width is the projection of its **normal** onto the nib face:
+ * for the left-normal `n = (dy, −dx) / |d|`, that is
+ * `|−dirX·nibSin + dirY·nibCos| / |d|`. Projecting the normal (not the direction)
+ * is what makes the sign vanish and the width symmetric: a line drawn up/right and
+ * one drawn down-left are equally thin.
+ *
+ * That projection **is** the fraction of base width already: for a unit face it
+ * is `0` along the thin axis and `1` across it, and every direction in between
+ * falls naturally between those two — no scaling and no cap. Capping it at the
+ * setting (`min(1, 2·projection)`) made a vertical stroke and an up/left stroke
+ * both saturate, erasing the medium line the tool is specified by.
+ *
+ * The result is floored at {@link DEFAULT_NIB_FLOOR}, so a stroke exactly along
+ * the thin axis is a hairline rather than a gap.
+ *
+ * @param dirX - X component of the segment's direction; need not be unit length.
+ * @param dirY - Y component of the segment's direction.
+ * @param nib - The nib face, supplied by the pen preset.
+ * @returns A multiplier in `[DEFAULT_NIB_FLOOR, 1]`, where `1` is the full base
+ *   width (across the face) and the floor is a hairline along the thin axis.
+ */
+export function widthFactorAt(dirX: number, dirY: number, nib: NibSpec): number {
+  const length = Math.hypot(dirX, dirY);
+  if (!Number.isFinite(length) || length < MIN_DIRECTION_LENGTH) {
+    return 1;
+  }
+  const projection = Math.abs((dirY * nib.nibCos - dirX * nib.nibSin) / length);
+  return Math.min(1, Math.max(DEFAULT_NIB_FLOOR, projection));
 }
 
 /** A 2D vector; module-local so no intermediate object escapes. */
@@ -179,21 +265,98 @@ export function buildOutline(options: OutlineOptions): number[] {
  * assembly below reads better without it inline.
  */
 function buildRims(options: OutlineOptions, pointCount: number): { left: Vec[]; right: Vec[] } {
-  const { points, widthWorld, pressures, pressureFloor, taper } = options;
+  const { points } = options;
   const left: Vec[] = [];
   const right: Vec[] = [];
   const state: NormalState = { last: undefined };
   for (let index = 0; index < pointCount; index += 1) {
     const point = readPoint(points, index);
     const normal = normalAt(points, pointCount, index, state);
-    // Pressure and the end taper multiply: a light-pressure stroke that also has
-    // an explicit taper narrows by both, rather than one replacing the other.
-    const taperFactor = taper === undefined ? 1 : taperFactorAt(index, pointCount, taper);
-    const half = (widthAt(widthWorld, pressures?.[index], pressureFloor) * taperFactor) / 2;
+    const half = widthAtVertex({ options, index, pointCount }) / 2;
     left.push({ x: point.x + normal.x * half, y: point.y + normal.y * half });
     right.push({ x: point.x - normal.x * half, y: point.y - normal.y * half });
   }
   return { left, right };
+}
+
+/** Which vertex of which stroke {@link widthAtVertex} is measuring. */
+interface VertexRef {
+  readonly options: OutlineOptions;
+  readonly index: number;
+  readonly pointCount: number;
+}
+
+/**
+ * The stroke's full width at one vertex, from the three width laws that apply.
+ *
+ * Pressure, the end taper, and the nib **multiply**: a light-pressure stroke that
+ * also has an explicit taper narrows by both, and a nib narrows it again by its
+ * direction, rather than any one replacing the others. Kept out of {@link buildRims}
+ * so that loop stays inside the AGENTS.md §6 complexity budget.
+ *
+ * @param ref - The stroke and the vertex to measure.
+ * @returns A positive width in world units.
+ */
+function widthAtVertex(ref: VertexRef): number {
+  const { options, index, pointCount } = ref;
+  const { points, widthWorld, pressures, pressureFloor, taper, nib } = options;
+  const taperFactor = taper === undefined ? 1 : taperFactorAt(index, pointCount, taper);
+  const nibFactor = nib === undefined ? 1 : nibFactorAt(points, pointCount, index, nib);
+  return widthAt(widthWorld, pressures?.[index], pressureFloor) * taperFactor * nibFactor;
+}
+
+/**
+ * The nib multiplier at one vertex, from the curve's direction there.
+ *
+ * The direction is the **sum of the unit chords over a window either side** of
+ * the vertex ({@link NIB_SMOOTH_STEPS}), not the outgoing chord alone. Projecting
+ * one resampled chord (about one device pixel long) means a sub-pixel wobble
+ * swings the factor between the hairline floor and full width from vertex to
+ * vertex, which paints a faceted, notched line. The window's sum is the average
+ * heading over a few pixels, so the width follows the direction the stroke is
+ * being drawn in. Chords are summed as unit vectors so a genuine turn still
+ * re-orients the nib over the window rather than only shortening it.
+ *
+ * The window is clamped at the ends rather than shrinking to one chord: the cap's
+ * orientation comes from the end normal, and a lone final chord — often the
+ * quantised pen lift — must not decide the width of the whole tip.
+ *
+ * A degenerate window (every chord below the noise floor) stays at full width
+ * rather than collapsing by a ratio read from rounding noise.
+ *
+ * @param points - The flat centreline.
+ * @param pointCount - Number of vertices.
+ * @param index - The vertex.
+ * @param nib - The nib face.
+ * @returns A width multiplier from {@link widthFactorAt}.
+ */
+function nibFactorAt(
+  points: readonly number[],
+  pointCount: number,
+  index: number,
+  nib: NibSpec,
+): number {
+  let sumX = 0;
+  let sumY = 0;
+  const first = Math.max(0, index - NIB_SMOOTH_STEPS);
+  const last = Math.min(index + NIB_SMOOTH_STEPS, pointCount - 1);
+  for (let vertex = first; vertex < last; vertex += 1) {
+    const fromX = points[vertex * 2] ?? 0;
+    const fromY = points[vertex * 2 + 1] ?? 0;
+    const toX = points[(vertex + 1) * 2] ?? 0;
+    const toY = points[(vertex + 1) * 2 + 1] ?? 0;
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const length = Math.hypot(dx, dy);
+    if (length >= directionNoiseFloor(fromX, fromY, toX, toY)) {
+      sumX += dx / length;
+      sumY += dy / length;
+    }
+  }
+  if (Math.hypot(sumX, sumY) < MIN_DIRECTION_LENGTH) {
+    return 1;
+  }
+  return widthFactorAt(sumX, sumY, nib);
 }
 
 /**

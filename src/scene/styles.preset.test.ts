@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PEN_PRESETS, isPenPresetId, penPreset, type PenPresetId } from './presets.ts';
 import { StyleTable } from './styles.ts';
-import { buildOutline } from './pen/outline.ts';
+import { buildOutline, widthFactorAt } from './pen/outline.ts';
 
 const INK = {
   colorHex: '#1A1A1A',
@@ -12,8 +12,8 @@ const INK = {
 } as const;
 
 describe('pen presets (plan §7.1 "Variants (ship as presets)", M2-10)', () => {
-  it('ships exactly ink, pencil, and marker', () => {
-    expect(PEN_PRESETS.map((preset) => preset.id)).toEqual(['ink', 'pencil', 'marker']);
+  it('ships exactly ink, pencil, marker, and nib', () => {
+    expect(PEN_PRESETS.map((preset) => preset.id)).toEqual(['ink', 'pencil', 'marker', 'nib']);
   });
 
   it('gives every preset a human name and a description', () => {
@@ -64,6 +64,34 @@ describe('pen presets (plan §7.1 "Variants (ship as presets)", M2-10)', () => {
 
   it('looks up a preset by id', () => {
     expect(penPreset('marker').id).toBe('marker');
+  });
+
+  it('gives the nib preset a direction-dependent width and ink-like paint (M2-10)', () => {
+    const nib = penPreset('nib');
+    // Geometry, not paint: it is opaque and source-over like ink...
+    expect(nib.opacity).toBe(penPreset('ink').opacity);
+    expect(nib.blend).toBe('source-over');
+    // ...but it is the only preset whose stroke width depends on its direction.
+    expect(nib.nib).toBeDefined();
+    const others = PEN_PRESETS.filter((preset) => preset.id !== 'nib');
+    expect(others.every((preset) => preset.nib === undefined)).toBe(true);
+  });
+
+  it('gives the nib the plan’s up/right thin and up/left thick contrast', () => {
+    const nib = penPreset('nib').nib;
+    if (nib === undefined) {
+      throw new Error('expected the nib preset to carry a nib spec');
+    }
+    // Up/right on screen is (+1, −1); up/left is (−1, −1).
+    const thin = widthFactorAt(1, -1, nib);
+    const medium = widthFactorAt(0, -1, nib);
+    const thick = widthFactorAt(-1, -1, nib);
+    expect(thin, 'up/right is thinnest').toBeLessThan(medium);
+    expect(medium, 'up is the medium line').toBeLessThan(thick);
+    // A real calligraphic nib: the thin line is a small fraction of the thick one.
+    expect(thin / thick, 'no thin/thick contrast').toBeLessThan(0.3);
+    // The full width is reachable, so the tool has a genuine thick stroke.
+    expect(thick, 'up/left is not the full setting').toBe(1);
   });
 
   it('rejects a preset name outside the closed set', () => {
@@ -135,5 +163,81 @@ describe('preset effect on the committed outline (M2-10)', () => {
     // its identity is paint, not geometry, so its floor matches ink's.
     expect(penPreset('marker').pressureFloor).toBe(penPreset('ink').pressureFloor);
     expect(halfWidthAtFloor('marker')).toBeCloseTo(halfWidthAtFloor('ink'), 9);
+  });
+
+  /**
+   * The committed outline's thickness for a straight stroke in `direction`.
+   *
+   * The bbox cannot answer this: a square nib's diagonal box grows with the
+   * stroke's length, so a 100-unit stroke's height says nothing about its width.
+   * The honest measurement is the perpendicular distance between the two rims
+   * **midway along** the stroke, where the caps do not reach. Both rims are offset
+   * from the centreline along one normal, so the distance between the two nearest
+   * rim vertices at the midpoint is the stroke's width there.
+   */
+  function thicknessAlong(direction: readonly [number, number]): number {
+    const [dx, dy] = direction;
+    const length = Math.hypot(dx, dy);
+    const ux = dx / length;
+    const uy = dy / length;
+    // Two points, so the outline is two rim edges plus a cap fan at each end. The
+    // rim vertices sit at the ends; the width is measured where the two rim edges
+    // cross the perpendicular through the stroke's midpoint.
+    const nib = penPreset('nib').nib;
+    if (nib === undefined) {
+      throw new Error('expected the nib preset to carry a nib spec');
+    }
+    const outline = buildOutline({
+      points: [0, 0, ux * 100, uy * 100],
+      widthWorld: 10,
+      nib,
+    });
+    let lowest = Number.POSITIVE_INFINITY;
+    let highest = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < outline.length - 2; index += 2) {
+      const ax = outline[index] ?? 0;
+      const ay = outline[index + 1] ?? 0;
+      const bx = outline[index + 2] ?? 0;
+      const by = outline[index + 3] ?? 0;
+      // The perpendicular line through the midpoint is `along = 50`.
+      const aAlong = ax * ux + ay * uy;
+      const bAlong = bx * ux + by * uy;
+      if ((aAlong - 50) * (bAlong - 50) > 0 || aAlong === bAlong) {
+        continue;
+      }
+      const t = (50 - aAlong) / (bAlong - aAlong);
+      const x = ax + (bx - ax) * t;
+      const y = ay + (by - ay) * t;
+      // Signed perpendicular distance: the two rim crossings straddle the
+      // centreline, so their difference is the full width.
+      const offset = x * uy - y * ux;
+      lowest = Math.min(lowest, offset);
+      highest = Math.max(highest, offset);
+    }
+    return highest - lowest;
+  }
+
+  it('commits a nib stroke whose outline is thinnest up/right and thickest up/left', () => {
+    const thin = thicknessAlong([1, -1]);
+    const medium = thicknessAlong([0, -1]);
+    const thick = thicknessAlong([-1, -1]);
+    // Only widths the nib could actually produce: a right-angle stroke is 10, a
+    // thin one floors at 1; a query bug that measured the caps would exceed 10.
+    expect(thin).toBeLessThan(medium);
+    expect(medium).toBeLessThan(thick);
+    expect(thick).toBeCloseTo(10, 0);
+  });
+
+  it('draws a nib stroke in the same outline at every LOD, from stored geometry', () => {
+    // The preset's only lever on geometry is the nib, and the outline is rebuilt
+    // from the stored centreline alone — so the same points give the same
+    // thickness regardless of when or at what zoom the tile is rasterized.
+    const nib = penPreset('nib').nib;
+    if (nib === undefined) {
+      throw new Error('expected the nib preset to carry a nib spec');
+    }
+    const first = buildOutline({ points: [0, 0, 50, -50], widthWorld: 12, nib });
+    const second = buildOutline({ points: [0, 0, 50, -50], widthWorld: 12, nib });
+    expect(second).toEqual(first);
   });
 });

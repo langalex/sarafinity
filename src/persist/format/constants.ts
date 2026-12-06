@@ -16,17 +16,25 @@ export const FOOTER_MAGIC = 0x464e5253;
  *
  * v2 (ADR 0012) added the per-stroke geometry origin: a stroke's `xs`/`ys` are
  * offsets from an f64 `origin`, where v1 stored absolute world coordinates.
- * v1 files still open — they are read with an implicit origin of `(0, 0)`, which
- * reproduces their absolute coordinates exactly — and are rewritten as v2 on the
- * next checkpoint. See {@link MIN_READABLE_VERSION}.
+ * v3 (ADR 0018) added preset tag `3` for the calligraphic `nib` pen. A nib style
+ * needs no new field — its outline is stored as geometry and the style row already
+ * carries the preset id — but an older reader would reject tag `3` as
+ * `FILE_BAD_FIELD`, so the label changes and the reader refuses a *newer* file by
+ * version rather than failing part-way through the manifest.
+ *
+ * v1 and v2 files still open: v1 is read with an implicit origin of `(0, 0)`,
+ * which reproduces its absolute coordinates exactly. All older versions are
+ * rewritten as the current version on the next checkpoint. See
+ * {@link MIN_READABLE_VERSION}.
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 /**
  * The oldest version this build can read.
  *
  * v1 has a complete, tested migration (origin `(0, 0)`), so it must stay
- * readable: refusing it would strand every document written before ADR 0012.
+ * readable: refusing it would strand every document written before ADR 0012. v2
+ * shares v1's record layout and differs only in the origin it writes.
  */
 export const MIN_READABLE_VERSION = 1;
 
