@@ -14,7 +14,10 @@ devcontainer up --workspace-folder .
 ```
 
 That single command builds the image, runs each `onCreateCommand` hook in the
-table below, and starts the daemon.
+table below, and starts the daemon. A `postCreateCommand` then enables the
+repository's Git hooks (`npm run hooks:install`), so commits made inside the
+container run `vp check --fix` on staged files (see
+[Tooling](../docs/TOOLING.md#git-hooks)).
 
 Creation-time settings — `runArgs` and every lifecycle command — apply only when
 the container is created, so a container created before a mapping or pin was
@@ -29,7 +32,7 @@ script by hand instead.
 `~/.local/share/opencode/auth.json`, not on the host.
 
 ```bash
-opencode --version        # → 1.19.6
+opencode --version        # → opencode v2.4.5
 opencode auth login       # connect a provider once
 ```
 
@@ -102,14 +105,14 @@ conflict with the published dev server.
 
 ## What each file does
 
-| File                     | Role                                                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server).     |
-| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                            |
-| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.           |
-| `setup-opencode.sh`      | `onCreateCommand`: installs the OpenCode CLI and verifies the binary. Runs once per container creation.            |
-| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation. |
-| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                            |
+| File                     | Role                                                                                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server). `postCreateCommand` enables the Git hooks. |
+| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                                                                   |
+| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.                                                  |
+| `setup-opencode.sh`      | `onCreateCommand`: installs the OpenCode CLI and verifies the binary. Runs once per container creation.                                                   |
+| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation.                                        |
+| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                                                                   |
 
 ## Why these settings
 
@@ -125,12 +128,12 @@ publish anything at the Docker level.
 Setup uses `paseo daemon config set`, not `paseo onboard` (which prompts) and not
 `PASEO_LISTEN` (which the supervisor does not forward to the daemon worker).
 
-OpenCode is installed with `--allow-scripts=opencode-ai`. npm 12 blocks
+OpenCode is installed with `--allow-scripts=@opencode/cli`. npm 12 blocks
 lifecycle scripts by default, and the package's `postinstall` is what places the
-platform binary — blocked, the install still exits 0 and `opencode` then exits 1
-with "opencode-ai's postinstall script was not run". `setup-opencode.sh`
-therefore checks `opencode --version` rather than trusting npm's exit code. See
-[ADR 0015](../docs/adr/0015-devcontainer-opencode.md).
+platform binary — blocked, the install still exits 0 and `opencode` then fails
+on the leftover placeholder. `setup-opencode.sh` therefore checks
+`opencode --version` rather than trusting npm's exit code. See
+[ADR 0017](../docs/adr/0017-opencode-v2-in-devcontainer.md).
 
 Playwright's browser download alone is not enough: Chromium links against system
 libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the
