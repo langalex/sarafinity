@@ -57,6 +57,7 @@ import { createDrawingSession, type DrawingSession } from './drawing.ts';
 import { attachDocument } from './document-session.ts';
 import type { Persistence } from './persistence.ts';
 import { createFrameBody } from './frame.ts';
+import type { DebugChrome } from './debug-chrome.ts';
 import type { App } from './main.ts';
 
 /** Main-thread milliseconds per frame the pan fill may use (plan §5.4). */
@@ -81,7 +82,13 @@ export function createDrawingApp(pieces: AppPieces): App {
     createToolSink(drawing, state),
   );
   const ensureVisibleTiles = createDrawingTileFiller({ state, cache, scheduler, drawing });
-  const ui = mountDrawingUi({ root: shell.root, drawing, settings, state });
+  const ui = mountDrawingUi({
+    root: shell.root,
+    drawing,
+    settings,
+    state,
+    debugChrome: pieces.debugChrome,
+  });
   const persistence = attachPersistence({ drawing, scheduler });
 
   scheduler.setFrameHandler(
@@ -107,6 +114,7 @@ export function createDrawingApp(pieces: AppPieces): App {
     cache,
     hud,
     renderer,
+    debugChrome: pieces.debugChrome,
     detachUi: () => {
       persistence?.dispose();
       ui.dispose();
@@ -131,14 +139,21 @@ interface DrawingUi {
  * Split from {@link createDrawingApp} for the AGENTS.md §6 size limit, and
  * because mounting and disposing are one concern: every handle returned here is
  * disposed in the same place, so none can be forgotten.
+ *
+ * The HUD and "Erase all" join one `DebugChrome`: they are both diagnostics,
+ * both hidden until the triple-tap, and revealing one without the other would
+ * make the gesture's meaning depend on which app variant booted. The HUD is
+ * registered by the composition root; this function adds only the button it
+ * mounts.
  */
 function mountDrawingUi(options: {
   readonly root: HTMLElement;
   readonly drawing: DrawingSession;
   readonly settings: ToolSettingsStore;
   readonly state: AppState;
+  readonly debugChrome: DebugChrome;
 }): DrawingUi {
-  const { root, drawing, settings, state } = options;
+  const { root, drawing, settings, state, debugChrome } = options;
   const colourControls = mountColourControls({ parent: root, settings });
   const settingsBar = mountToolSettingsBar({ parent: root, settings });
   const history = mountHistoryBar({
@@ -149,6 +164,7 @@ function mountDrawingUi(options: {
     parent: root,
     controls: createEraseAllControls(drawing),
   });
+  debugChrome.register(eraseAll);
   return {
     dispose(): void {
       eraseAll.dispose();

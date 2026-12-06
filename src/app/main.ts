@@ -33,6 +33,7 @@ import {
 import { mountShell, type AppShell } from './shell.ts';
 import { createTileRasterizer } from './tile-rasterizer.ts';
 import { createFrameBody } from './frame.ts';
+import { createDebugChrome, type DebugChrome } from './debug-chrome.ts';
 import {
   createCamera,
   createInputHost,
@@ -73,6 +74,11 @@ export interface App {
   readonly cache: TileCache;
   readonly hud: PerfHud;
   readonly renderer: Renderer;
+  /**
+   * The chrome a triple-tap reveals alongside the HUD: the HUD plus, in the
+   * drawing variant, the "Erase all" button.
+   */
+  readonly debugChrome: DebugChrome;
   /** Removes the DOM chrome (the palette tray) the app mounted. */
   readonly detachUi: () => void;
   readonly detachResize: () => void;
@@ -95,10 +101,12 @@ export function boot(): () => void {
     throw new Error('bootstrap: 2d context unavailable');
   }
   const app = createApp(shell, sceneCtx, new URLSearchParams(location.search));
-  // The touch path to the HUD for an installed iPad, where `?hud=1` is
-  // unreachable (plan §10.1). Attached here, not in the app variants, because
-  // it toggles chrome both variants already share.
-  const detachHudToggle = attachHudTripleTap(shell.container, app.hud, () => {
+  // The touch path to the debug chrome for an installed iPad, where `?hud=1` is
+  // unreachable (plan §10.1). Attached here, not in the app variants, because it
+  // toggles chrome both variants share. The drawing app registers "Erase all"
+  // with the same object, so the destructive action is never on screen for a
+  // stray tap.
+  const detachHudToggle = attachHudTripleTap(shell.container, app.debugChrome, () => {
     app.scheduler.requestFrame();
   });
   app.scheduler.requestFrame();
@@ -124,14 +132,18 @@ function createApp(
   resizeCanvasPair(shell, state);
 
   const cache = new TileCache(TILE_CACHE_BYTES);
+  const hud = new PerfHud(shell.container, false);
+  const debugChrome = createDebugChrome(params.get('hud') === '1');
+  debugChrome.register(hud);
   const pieces: AppPieces = {
     shell,
     sceneCtx,
     state,
     cache,
     renderer: createRenderer(cache, params),
-    hud: new PerfHud(shell.container, params.get('hud') === '1'),
+    hud,
     scheduler: createScheduler(),
+    debugChrome,
   };
   return params.get('mode') === 'bench' ? createBenchApp(pieces) : createDrawingApp(pieces);
 }
@@ -164,6 +176,9 @@ function createBenchApp(pieces: AppPieces): App {
     cache,
     hud,
     renderer,
+    // The bench has no scene to clear, so its debug chrome is the HUD alone,
+    // which `createApp` already registered.
+    debugChrome: pieces.debugChrome,
     detachUi: () => undefined,
     detachResize: listenForResize(() => {
       resizeCanvasPair(shell, state);

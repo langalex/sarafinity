@@ -316,8 +316,9 @@ export class ToolSettingsStore {
    *
    * Choosing a preset sets its opacity as well as its id: a pencil selected with
    * the marker's 0.4 opacity would be a fourth appearance the plan does not
-   * define. The user can still move the opacity slider afterwards — that is a
-   * *tuning* of the chosen preset, and it is the value the style table records.
+   * define. The opacity remains a separate field so a future tool UI can tune it
+   * (`setOpacity`), but the v1 pen bar has no opacity slider — the preset is the
+   * user-facing write (ADR 0013).
    *
    * @param tool - Which tool to change.
    * @param preset - A shipped preset id.
