@@ -98,13 +98,9 @@ export const GALLERY_CSS = `
 .gallery-meta {
   padding: 12px 14px 8px;
 }
-.gallery-card-title {
-  margin: 0 0 4px;
-  font-size: 17px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
 .gallery-dates {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   color: #5A554C;
   font-size: 13px;

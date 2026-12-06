@@ -45,7 +45,7 @@ bench, and:
 - **ADR 0009** — the container's footer is fixed after the manifest and the
   journal appends to EOF, so a flush is one pure append and recovery is
   arithmetic rather than a scan of the file's tail.
-- **ADR 0018** — images are `.srfn` files; a JSON sidecar holds titles, dates, and
+- **ADR 0018** — images are `.srfn` files; a JSON sidecar holds dates and
   previews, and the gallery is a boot route. The file format is unchanged.
 
 **What draws today:** the default app is the pen on an empty canvas. A pointer
@@ -492,10 +492,13 @@ left open on teardown.
 
 The gallery route is `app/gallery-app.ts` over `ui/gallery-screen.ts`. The
 controller owns the catalog and storage; the screen and its cards own only their
-view and armed-delete state and never import `persist` (AGENTS.md §7). Opening a
-card is a navigation to `?doc=<id>`; "New image" navigates to `?doc=<ulid>&new=1`
-rather than writing a file from the gallery. Delete removes the file first and
-the row second, and the card asks for a second press before either happens.
+view and armed-delete state and never import `persist` (AGENTS.md §7). Dates are
+formatted by `app/gallery-view.ts` with the browser's `Intl.DateTimeFormat`, so
+they follow the device locale and time zone; each label is a `<time datetime>`
+element carrying the machine-readable instant. Opening a card is a navigation to
+`?doc=<id>`; "New image" navigates to `?doc=<ulid>&new=1` rather than writing a
+file from the gallery. Delete removes the file first and the row second, and the
+card asks for a second press before either happens.
 
 Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
 for boot, flushes the journal, checks the service's `lastError` (a failed append
@@ -661,7 +664,7 @@ Load-bearing rules:
 - **The files decide which images exist; the catalog decides how they look.**
   `catalog-store.ts` lists `.srfn` files (excluding `catalog.json` and `.tmp`
   staging files) and adopts a file with no row using "now" for both dates. A row
-  whose file is gone is hidden. A lost catalog therefore costs titles, dates, and
+  whose file is gone is hidden. A lost catalog therefore costs dates and
   previews, never access to artwork.
 - **Catalog writes are staged and verified.** The new JSON goes to
   `catalog.json.tmp`, is parsed back, then copied over the target and truncated to
@@ -778,7 +781,7 @@ Two directions are worth naming because they are one step away from a cycle:
 | **SoA** | Struct of arrays; geometry as parallel `Float32Array`s. |
 | **LSN** | Log sequence number; monotonic id for journal records. |
 | **Checkpoint** | Compacted rewrite of the document that truncates the journal. |
-| **Catalog** | The `catalog.json` sidecar: image titles, dates, and previews. Not part of `.srfn`, and rebuildable from the files. |
+| **Catalog** | The `catalog.json` sidecar: image dates and previews. Not part of `.srfn`, and rebuildable from the files. |
 | **Preview** | The 320×240 (at 2×) whole-drawing bitmap shown on a gallery card. |
 | **ULID** | 26-character time-sortable id used for document and stroke identity. |
 | **R1 / R2** | Reference iPads: M1/M2 Pro at 120 Hz; M1 Air at 60 Hz. |

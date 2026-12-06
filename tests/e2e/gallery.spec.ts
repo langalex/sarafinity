@@ -15,6 +15,10 @@ import { expect, test, type Page } from '@playwright/test';
 
 const DEFAULT_ID = 'sarafinity-default';
 
+// Pin the date locale so these assertions can name the rendered format; the app
+// itself formats with whatever locale and time zone the browser reports.
+test.use({ locale: 'en-US' });
+
 /** Counts scene-canvas pixels that are not the paper background. */
 async function inkPixelCount(page: Page): Promise<number> {
   return page.evaluate((): number => {
@@ -132,17 +136,29 @@ test('the gallery shows a captured preview and both dates', async ({ page }) => 
   await page.goto('/');
   await drawStroke(page);
   await expectSceneInk(page);
-  // Let the wall clock advance so the access date is unambiguous.
 
   await openGallery(page);
 
   const card = page.locator('.gallery-card').first();
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute('data-document-id', DEFAULT_ID);
+  await expect(card.locator('h2')).toHaveCount(0);
   await expect(card.locator('img.gallery-preview')).toBeVisible();
-  await expect(card.locator('.gallery-dates')).toHaveText(
-    /Created \d{4}-\d{2}-\d{2} · Opened \d{4}-\d{2}-\d{2}/,
-  );
+  const created = card.locator('.gallery-created');
+  const opened = card.locator('.gallery-opened');
+  await expect(created).toHaveJSProperty('tagName', 'TIME');
+  await expect(opened).toHaveJSProperty('tagName', 'TIME');
+  await expect(created).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(opened).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(created).toHaveText(/^Created [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+  await expect(opened).toHaveText(/^Opened [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+  // The opened date always sits above the created date, even when both dates
+  // are the same day.
+  const createdBox = await created.boundingBox();
+  const openedBox = await opened.boundingBox();
+  expect(createdBox).not.toBeNull();
+  expect(openedBox).not.toBeNull();
+  expect(createdBox?.y ?? 0).toBeGreaterThanOrEqual((openedBox?.y ?? 0) + (openedBox?.height ?? 0));
 
   // The preview is a real rendering of the stroke, not a placeholder bitmap.
   expect(await previewInkPixelCount(page, DEFAULT_ID)).toBeGreaterThan(100);

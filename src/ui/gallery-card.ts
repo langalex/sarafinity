@@ -26,13 +26,13 @@ export function createGalleryCard(
 
   const meta = document.createElement('div');
   meta.className = 'gallery-meta';
-  const heading = document.createElement('h2');
-  heading.className = 'gallery-card-title';
-  heading.textContent = card.title;
-  const dates = document.createElement('p');
+  const dates = document.createElement('div');
   dates.className = 'gallery-dates';
-  dates.textContent = `Created ${card.createdLabel} · Opened ${card.lastAccessedLabel}`;
-  meta.append(heading, dates);
+  dates.append(
+    createDateLine('opened', card.lastAccessedDateTime, `Opened ${card.lastAccessedLabel}`),
+    createDateLine('created', card.createdDateTime, `Created ${card.createdLabel}`),
+  );
+  meta.append(dates);
 
   const actions = document.createElement('div');
   actions.className = 'gallery-actions';
@@ -50,8 +50,22 @@ export function createGalleryCard(
   return article;
 }
 
-/** The preview image, or a labelled placeholder when none has been captured. */
-function createPreview(card: GalleryCardView): HTMLElement {
+/** One stacked date line; `<time>` keeps the instant machine-readable. */
+function createDateLine(
+  kind: 'created' | 'opened',
+  dateTime: string,
+  text: string,
+): HTMLTimeElement {
+  const line = document.createElement('time');
+  line.className = `gallery-${kind}`;
+  line.dateTime = dateTime;
+  line.textContent = text;
+  return line;
+}
+
+/** The preview image, or a labelled placeholder when none has been captured. */ function createPreview(
+  card: GalleryCardView,
+): HTMLElement {
   if (card.previewDataUrl === null) {
     const placeholder = document.createElement('div');
     placeholder.className = 'gallery-preview-empty';
@@ -61,11 +75,11 @@ function createPreview(card: GalleryCardView): HTMLElement {
   const image = document.createElement('img');
   image.className = 'gallery-preview';
   image.src = card.previewDataUrl;
-  image.alt = `Preview of ${card.title}`;
+  image.alt = `Preview of the image created ${card.createdLabel}, last opened ${card.lastAccessedLabel}`;
   return image;
 }
 
-/** The Open button, with a name that distinguishes same-titled images. */
+/** The Open button, with a name that distinguishes images without a title. */
 function createOpenButton(card: GalleryCardView, options: GalleryScreenOptions): HTMLButtonElement {
   const open = document.createElement('button');
   open.type = 'button';
@@ -78,9 +92,9 @@ function createOpenButton(card: GalleryCardView, options: GalleryScreenOptions):
   return open;
 }
 
-/** `title, created date`; the date disambiguates the default "Untitled" title. */
+/** Both dates, so controls stay distinguishable now that images have no title. */
 function describe(card: GalleryCardView): string {
-  return `${card.title}, created ${card.createdLabel}`;
+  return `image created ${card.createdLabel}, last opened ${card.lastAccessedLabel}`;
 }
 
 /** The pieces a confirmation needs; bundled to stay within the parameter limit. */

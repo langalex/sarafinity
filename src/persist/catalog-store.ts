@@ -25,7 +25,6 @@ import {
   CATALOG_FILE_NAME,
   CATALOG_TEMP_FILE_NAME,
   CATALOG_VERSION,
-  DEFAULT_DOCUMENT_TITLE,
   EMPTY_CATALOG,
   MAX_CATALOG_BYTES,
   parseCatalog,
@@ -48,7 +47,6 @@ export interface DocumentCatalogOptions {
 export interface CreateCatalogEntryOptions {
   readonly id: string;
   readonly name: string;
-  readonly title?: string;
   readonly createdAtMs?: number;
 }
 
@@ -104,7 +102,7 @@ export class DocumentCatalog {
    * The caller creates the `.srfn` file; this records the gallery row. If the
    * write fails, the file still exists and the next `list()` discovers it.
    *
-   * @param options - Identity, file name, and optional title/creation time.
+   * @param options - Identity, file name, and optional creation time.
    * @returns The row that was written.
    */
   async create(options: CreateCatalogEntryOptions): Promise<CatalogEntry> {
@@ -114,7 +112,6 @@ export class DocumentCatalog {
       const entry: CatalogEntry = {
         id: options.id,
         name: options.name,
-        title: options.title ?? DEFAULT_DOCUMENT_TITLE,
         createdAtMs,
         lastAccessedAtMs: createdAtMs,
         previewDataUrl: null,
@@ -301,7 +298,6 @@ function mergeWithFiles(data: CatalogData, files: readonly string[], nowMs: numb
     documents.push({
       id,
       name,
-      title: DEFAULT_DOCUMENT_TITLE,
       createdAtMs: nowMs,
       lastAccessedAtMs: nowMs,
       previewDataUrl: null,

@@ -31,8 +31,8 @@ on that identity, so it cannot be replaced by a ULID retroactively.
 
 **Images are `.srfn` files; the gallery is a separate route over a JSON
 catalog.** A `catalog.json` sidecar in the same OPFS directory stores, per
-document, its catalog id, file name, title, creation time, last-access time, and
-a small JPEG preview data URL. The file names remain the source of truth: a
+document, its catalog id, file name, creation time, last-access time, and a
+small JPEG preview data URL. The file names remain the source of truth: a
 missing or corrupt catalog is rebuilt by discovering `.srfn` files, and a row
 whose file is gone is hidden.
 
@@ -50,8 +50,10 @@ Identity and routing:
 
 Metadata and deletion:
 
-- Dates are displayed by deterministic `YYYY-MM-DD` formatting with the user's
-  UTC offset passed in; no locale-dependent formatting runs in the gallery.
+- Dates are displayed with the browser's `Intl.DateTimeFormat` (`dateStyle:
+  'medium'`) in the device locale and time zone, wrapped in `<time datetime>`
+  elements that keep the instant machine-readable. This is chrome formatting
+  only; it does not affect document rendering or the catalog's sort order.
 - Opening a document writes its last-access time after the document is attached,
   so a failed open does not move it to the top.
 - Previews are rendered from the live scene by `render/thumbnail.ts`, which

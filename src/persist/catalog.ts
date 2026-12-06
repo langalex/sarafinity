@@ -3,10 +3,10 @@
  *
  * The document format deliberately carries only what the renderer needs — an
  * id, a style table, geometry, and a journal. Creation time, last-access time,
- * a title, and a preview are gallery concerns; folding them into the container
- * would bump the format version and force every writer to maintain metadata the
- * drawing path never reads. They therefore live in one JSON sidecar,
- * `catalog.json`, next to the `.srfn` files (ADR 0018).
+ * and a preview are gallery concerns; folding them into the container would bump
+ * the format version and force every writer to maintain metadata the drawing path
+ * never reads. They therefore live in one JSON sidecar, `catalog.json`, next to
+ * the `.srfn` files (ADR 0018).
  *
  * This module is the pure half: parse, serialize, order, and upsert. It treats
  * the file as hostile input like any other boundary (AGENTS.md §14) and drops a
@@ -38,17 +38,12 @@ export const MAX_CATALOG_BYTES = 8 * 1024 * 1024;
  */
 export const MAX_PREVIEW_DATA_URL_CHARS = 1_500_000;
 
-/** The title a fresh image gets until renaming exists. */
-export const DEFAULT_DOCUMENT_TITLE = 'Untitled';
-
 /** One image in the gallery. */
 export interface CatalogEntry {
   /** Stable catalog key; also the `?doc=` value for this image. */
   readonly id: string;
   /** The `.srfn` file in app storage. */
   readonly name: string;
-  /** Display title. Renaming is not built yet. */
-  readonly title: string;
   /** Wall-clock milliseconds when the image was created. */
   readonly createdAtMs: number;
   /** Wall-clock milliseconds of the last open, used for ordering. */
@@ -68,6 +63,9 @@ export const EMPTY_CATALOG: CatalogData = { version: CATALOG_VERSION, documents:
 
 /** Longest id or file name accepted, comfortably below the format's own cap. */
 const MAX_NAME_CHARS = 256;
+
+/** The largest millisecond value a `Date` can represent (ECMA-262, §21.4.1.1). */
+const MAX_TIMESTAMP_MS = 8_640_000_000_000_000;
 
 /**
  * Parses a catalog file.
@@ -138,7 +136,6 @@ export function serializeCatalog(data: CatalogData): Uint8Array {
     documents: data.documents.map((entry) => ({
       id: entry.id,
       name: entry.name,
-      title: entry.title,
       createdAtMs: entry.createdAtMs,
       lastAccessedAtMs: entry.lastAccessedAtMs,
       previewDataUrl: entry.previewDataUrl,
@@ -220,21 +217,19 @@ function readEntry(value: unknown): CatalogEntry | undefined {
   }
   const id = readName(record['id']);
   const name = readName(record['name']);
-  const title = readName(record['title']);
   const createdAtMs = readTimestamp(record['createdAtMs']);
   const lastAccessedAtMs = readTimestamp(record['lastAccessedAtMs']);
   const previewDataUrl = readPreview(record['previewDataUrl']);
   if (
     id === undefined ||
     name === undefined ||
-    title === undefined ||
     createdAtMs === undefined ||
     lastAccessedAtMs === undefined ||
     previewDataUrl === undefined
   ) {
     return undefined;
   }
-  return { id, name, title, createdAtMs, lastAccessedAtMs, previewDataUrl };
+  return { id, name, createdAtMs, lastAccessedAtMs, previewDataUrl };
 }
 
 /** Reads a non-empty bounded string. */
@@ -245,9 +240,20 @@ function readName(value: unknown): string | undefined {
   return value;
 }
 
-/** Reads a wall-clock millisecond value. */
+/**
+ * Reads a wall-clock millisecond value.
+ *
+ * The upper bound is the `Date` range, not just `Number.isSafeInteger`: the
+ * gallery and the drawing route both turn these values into `Date`s, and an
+ * out-of-range value would make `Intl`/`toISOString` throw while rendering.
+ */
 function readTimestamp(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > MAX_TIMESTAMP_MS
+  ) {
     return undefined;
   }
   return value;

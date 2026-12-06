@@ -8,12 +8,15 @@
 /** One image as the gallery needs to show it. */
 export interface GalleryCardView {
   readonly id: string;
-  readonly title: string;
   readonly previewDataUrl: string | null;
-  /** Already formatted, deterministic `YYYY-MM-DD`. */
+  /** Formatted in the browser's locale. */
   readonly createdLabel: string;
-  /** Already formatted, deterministic `YYYY-MM-DD`. */
+  /** Machine-readable ISO 8601 instant for the `<time datetime>` attribute. */
+  readonly createdDateTime: string;
+  /** Formatted in the browser's locale. */
   readonly lastAccessedLabel: string;
+  /** Machine-readable ISO 8601 instant for the `<time datetime>` attribute. */
+  readonly lastAccessedDateTime: string;
 }
 
 /** What the screen is showing. */

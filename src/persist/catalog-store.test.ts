@@ -87,7 +87,6 @@ function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
   return {
     id: 'doc-a',
     name: 'doc-a.srfn',
-    title: 'Untitled',
     createdAtMs: 1_000,
     lastAccessedAtMs: 2_000,
     previewDataUrl: null,
@@ -193,7 +192,6 @@ describe('DocumentCatalog.create', () => {
 
     expect(created.createdAtMs).toBe(900);
     expect(created.lastAccessedAtMs).toBe(900);
-    expect(created.title).toBe('Untitled');
     expect(readCatalog(io).map((item) => item.id)).toEqual(['doc-new']);
   });
 });

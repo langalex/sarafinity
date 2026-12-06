@@ -1,35 +1,39 @@
 /**
- * Presentation helpers for the gallery.
+ * Locale-aware date labels for the gallery.
  *
- * Dates are formatted here rather than with `Intl` or `toLocaleDateString`.
- * Locale data differs between devices, and the gallery's own tests must not
- * depend on the machine's `TZ` or ICU build (AGENTS.md §6 determinism). The
- * caller supplies the local offset for the timestamp, so the displayed day is
- * the user's local day while the algorithm stays fixed.
+ * Dates are UI metadata, not document rendering: a gallery date should read
+ * naturally on the device, so formatting comes from the browser's `Intl` data
+ * and defaults to its locale and time zone. The document's pixels stay
+ * locale-independent (AGENTS.md §6 applies to the render path, not to chrome).
+ *
+ * The formatter is created once per gallery render rather than per date; an
+ * `Intl.DateTimeFormat` instance caches its locale data internally and is
+ * noticeably cheaper to reuse across every card.
  */
 
-/**
- * Formats an epoch millisecond as `YYYY-MM-DD`.
- *
- * @param ms - Wall-clock milliseconds.
- * @param offsetMinutes - Minutes east of UTC for the user's timezone.
- * @returns A fixed-width date string.
- */
-export function formatCatalogDate(ms: number, offsetMinutes: number): string {
-  const shifted = new Date(ms + offsetMinutes * 60_000);
-  const year = shifted.getUTCFullYear();
-  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(shifted.getUTCDate()).padStart(2, '0');
-  return `${String(year).padStart(4, '0')}-${month}-${day}`;
+/** Options for the gallery's date labels. */
+export interface CatalogDateFormatterOptions {
+  /** BCP 47 locale(s); omitted means the browser's current locale. */
+  readonly locale?: string | readonly string[];
+  /** IANA time zone; omitted means the browser's current time zone. */
+  readonly timeZone?: string;
 }
 
+/** Formats an epoch millisecond as a short, locale-aware date. */
+export type CatalogDateFormatter = (ms: number) => string;
+
 /**
- * The local UTC offset to pass to {@link formatCatalogDate} for a timestamp.
+ * Builds the formatter the gallery uses for "Created" and "Opened".
  *
- * @param ms - Wall-clock milliseconds whose daylight-saving state decides the
- *   offset.
- * @returns Minutes east of UTC.
+ * @param options - Optional locale/time-zone overrides for tests.
+ * @returns A function formatting an epoch millisecond as a date string.
  */
-export function localOffsetMinutes(ms: number): number {
-  return -new Date(ms).getTimezoneOffset();
+export function createCatalogDateFormatter(
+  options: CatalogDateFormatterOptions = {},
+): CatalogDateFormatter {
+  const format = new Intl.DateTimeFormat(options.locale, {
+    dateStyle: 'medium',
+    ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
+  });
+  return (ms: number): string => format.format(ms);
 }

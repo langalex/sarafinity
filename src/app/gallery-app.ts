@@ -20,7 +20,7 @@ import {
 } from '../persist/index.ts';
 import { mountGalleryScreen, type GalleryCardView, type GalleryScreenHandle } from '../ui/index.ts';
 import { createDocumentIdFactory } from './document-id.ts';
-import { formatCatalogDate, localOffsetMinutes } from './gallery-view.ts';
+import { createCatalogDateFormatter, type CatalogDateFormatter } from './gallery-view.ts';
 
 /** What the gallery needs from the app shell. */
 export interface GalleryAppOptions {
@@ -56,18 +56,19 @@ export function createGalleryApp(options: GalleryAppOptions): GalleryAppHandle {
   }
 
   const catalog = new DocumentCatalog({ io, now: wallClock });
+  const formatDate = createCatalogDateFormatter();
   let entries: readonly CatalogEntry[] = [];
   let screen: GalleryScreenHandle;
   const refresh = async (message?: string): Promise<void> => {
     try {
       entries = await catalog.list();
-      renderCards(screen, entries, message);
+      renderCards(screen, entries, formatDate, message);
     } catch (error) {
       screen.render({ kind: 'error', message: describeError(error, 'Images') });
     }
   };
   const deleteImage = (id: string): void => {
-    void deleteEntry({ id, entries, io, catalog, refresh });
+    void deleteEntry({ id, entries, io, catalog, refresh, formatDate });
   };
 
   screen = mountGalleryScreen({
@@ -115,11 +116,12 @@ function mountUnavailable(root: HTMLElement): GalleryAppHandle {
 function renderCards(
   screen: GalleryScreenHandle,
   entries: readonly CatalogEntry[],
+  formatDate: CatalogDateFormatter,
   message?: string,
 ): void {
   screen.render({
     kind: 'ready',
-    cards: entries.map(toCard),
+    cards: entries.map((entry) => toCard(entry, formatDate)),
     ...(message === undefined ? {} : { message }),
   });
 }
@@ -147,8 +149,9 @@ async function deleteEntry(args: {
   readonly io: IoClient;
   readonly catalog: DocumentCatalog;
   readonly refresh: (message?: string) => Promise<void>;
+  readonly formatDate: CatalogDateFormatter;
 }): Promise<void> {
-  const { id, entries, io, catalog, refresh } = args;
+  const { id, entries, io, catalog, refresh, formatDate } = args;
   const entry = entries.find((item) => item.id === id);
   if (entry === undefined) {
     await refresh('That image is no longer in the gallery.');
@@ -159,21 +162,24 @@ async function deleteEntry(args: {
     await catalog.remove(id);
     await refresh();
   } catch (error) {
-    await refresh(`Could not delete ${entry.title}. ${describeError(error, entry.name)}`);
+    await refresh(
+      `Could not delete the image created ${formatDate(entry.createdAtMs)}. ${describeError(
+        error,
+        entry.name,
+      )}`,
+    );
   }
 }
 
 /** Maps a catalog row to the screen's view model. */
-function toCard(entry: CatalogEntry): GalleryCardView {
+function toCard(entry: CatalogEntry, formatDate: CatalogDateFormatter): GalleryCardView {
   return {
     id: entry.id,
-    title: entry.title,
     previewDataUrl: entry.previewDataUrl,
-    createdLabel: formatCatalogDate(entry.createdAtMs, localOffsetMinutes(entry.createdAtMs)),
-    lastAccessedLabel: formatCatalogDate(
-      entry.lastAccessedAtMs,
-      localOffsetMinutes(entry.lastAccessedAtMs),
-    ),
+    createdLabel: formatDate(entry.createdAtMs),
+    createdDateTime: new Date(entry.createdAtMs).toISOString(),
+    lastAccessedLabel: formatDate(entry.lastAccessedAtMs),
+    lastAccessedDateTime: new Date(entry.lastAccessedAtMs).toISOString(),
   };
 }
 

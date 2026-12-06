@@ -15,7 +15,6 @@ function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
   return {
     id: 'doc-a',
     name: 'doc-a.srfn',
-    title: 'Untitled',
     createdAtMs: 1_000,
     lastAccessedAtMs: 2_000,
     previewDataUrl: null,
@@ -43,6 +42,36 @@ describe('parseCatalog', () => {
     expect(parseCatalog(new Uint8Array(0))).toBeUndefined();
   });
 
+  it('ignores a legacy title field', () => {
+    const parsed = parseCatalog(
+      bytesOf({
+        version: CATALOG_VERSION,
+        documents: [
+          {
+            id: 'doc-a',
+            name: 'doc-a.srfn',
+            title: 'Old title',
+            createdAtMs: 1_000,
+            lastAccessedAtMs: 2_000,
+            previewDataUrl: null,
+          },
+        ],
+      }),
+    );
+    expect(parsed?.documents[0]).toEqual({
+      id: 'doc-a',
+      name: 'doc-a.srfn',
+      createdAtMs: 1_000,
+      lastAccessedAtMs: 2_000,
+      previewDataUrl: null,
+    });
+  });
+
+  it('does not serialize a title field', () => {
+    const text = new TextDecoder().decode(serializeCatalog(EMPTY_CATALOG));
+    expect(text).not.toContain('"title"');
+  });
+
   it('rejects invalid UTF-8 without throwing', () => {
     expect(parseCatalog(new Uint8Array([0xc3, 0x28]))).toBeUndefined();
   });
@@ -68,6 +97,7 @@ describe('parseCatalog', () => {
           entry({ id: 'good' }),
           entry({ id: '', name: 'empty-id.srfn' }),
           entry({ id: 'bad-time', createdAtMs: -1 }),
+          entry({ id: 'out-of-range', createdAtMs: 8_640_000_000_000_001 }),
           entry({ id: 'bad-preview', previewDataUrl: 'javascript:alert(1)' }),
           entry({ id: 'also-good', name: 'also-good.srfn' }),
         ],
@@ -136,10 +166,10 @@ describe('sortCatalogEntries', () => {
 
 describe('upsertCatalogEntry', () => {
   it('replaces an entry with the same id', () => {
-    const updated = upsertCatalogEntry(EMPTY_CATALOG, entry({ title: 'First' }));
-    const replaced = upsertCatalogEntry(updated, entry({ title: 'Replaced' }));
+    const updated = upsertCatalogEntry(EMPTY_CATALOG, entry({ id: 'same', name: 'first.srfn' }));
+    const replaced = upsertCatalogEntry(updated, entry({ id: 'same', name: 'replaced.srfn' }));
     expect(replaced.documents).toHaveLength(1);
-    expect(replaced.documents[0]?.title).toBe('Replaced');
+    expect(replaced.documents[0]?.name).toBe('replaced.srfn');
   });
 
   it('replaces an entry that names the same file under a different id', () => {

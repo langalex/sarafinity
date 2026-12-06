@@ -22,7 +22,7 @@ one. Deleting asks for a second press before the file is removed.
 
 The first image on a device is the legacy `default.srfn`. Later images use a
 ULID file name. The `.srfn` artwork is the source of truth; the gallery's
-`catalog.json` only holds titles, dates, and previews, so losing it costs
+`catalog.json` only holds dates and previews, so losing it costs
 metadata rather than drawings (ADR 0018).
 
 ## The performance HUD
