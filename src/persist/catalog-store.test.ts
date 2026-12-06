@@ -8,6 +8,7 @@ import {
   type CatalogEntry,
 } from './catalog.ts';
 import { DocumentCatalog } from './catalog-store.ts';
+import { StorageAccessError } from './format/errors.ts';
 import type { IoClient } from './io/client.ts';
 
 /** A memory-backed document store, enough for the catalog's file protocol. */
@@ -80,6 +81,22 @@ class MemoryIo implements IoClient {
       throw new Error(`no file ${name}`);
     }
     return bytes;
+  }
+}
+
+/**
+ * A store whose catalog file is held open by another context.
+ *
+ * This is the shape an iPad produces after the drawing page navigates to the
+ * gallery: the previous page's worker has not been torn down yet, so the
+ * platform refuses a second exclusive handle on `catalog.json`.
+ */
+class LockedCatalogIo extends MemoryIo {
+  override async open(document: { name: string }): Promise<number> {
+    if (document.name === CATALOG_FILE_NAME) {
+      throw new StorageAccessError('STORAGE_LOCKED', 'held by another page');
+    }
+    return super.open(document);
   }
 }
 
@@ -160,6 +177,28 @@ describe('DocumentCatalog.list', () => {
     expect((await catalog.list()).map((item) => item.id)).toEqual(['kept']);
   });
 
+  it('lists the files when another context holds the catalog open', async () => {
+    const io = new LockedCatalogIo();
+    io.files.set('kept.srfn', new Uint8Array(1));
+    writeCatalog(io, [
+      entry({
+        id: 'kept',
+        name: 'kept.srfn',
+        lastAccessedAtMs: 7,
+        previewDataUrl: 'data:image/jpeg;base64,AAAA',
+      }),
+    ]);
+    const catalog = new DocumentCatalog({ io, now: () => 42 });
+
+    const entries = await catalog.list();
+
+    // Discovery cannot recover dates or previews, but the gallery stays usable
+    // instead of failing behind a lock the user never asked for.
+    expect(entries.map((item) => item.id)).toEqual(['kept']);
+    expect(entries[0]?.lastAccessedAtMs).toBe(42);
+    expect(entries[0]?.previewDataUrl).toBeNull();
+  });
+
   it('ignores a catalog above the size cap', async () => {
     const io = new MemoryIo();
     io.files.set('kept.srfn', new Uint8Array(1));
@@ -180,6 +219,21 @@ describe('DocumentCatalog.list', () => {
 
     expect(entries).toHaveLength(2);
     expect(new Set(entries.map((item) => item.id)).size).toBe(2);
+  });
+});
+
+describe('DocumentCatalog.find', () => {
+  it('reports the lock rather than guessing which file an id names', async () => {
+    const io = new LockedCatalogIo();
+    io.files.set('default.srfn', new Uint8Array(1));
+    io.files.set('another.srfn', new Uint8Array(1));
+    writeCatalog(io, [entry({ id: 'sarafinity-default', name: 'default.srfn' })]);
+    const catalog = new DocumentCatalog({ io, now: () => 5 });
+
+    // An id is not a file name: the legacy `sarafinity-default` opens
+    // `default.srfn` only because the catalog says so. Guessing would open the
+    // wrong image, which is worse than leaving the session unsaved.
+    await expect(catalog.find('sarafinity-default')).rejects.toThrow('STORAGE_LOCKED');
   });
 });
 

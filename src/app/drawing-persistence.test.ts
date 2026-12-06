@@ -22,6 +22,8 @@ class MemoryIo implements IoClient {
   readonly files = new Map<string, Uint8Array>();
   /** File names whose next append rejects, to simulate a full disk. */
   readonly failingAppends = new Set<string>();
+  /** File names the app explicitly released. */
+  readonly closed = new Set<string>();
   disposed = false;
 
   private bytes(name: string): Uint8Array {
@@ -71,7 +73,9 @@ class MemoryIo implements IoClient {
     return next.byteLength;
   }
 
-  async close(): Promise<void> {}
+  async close(document: { name: string }): Promise<void> {
+    this.closed.add(document.name);
+  }
 
   async exists(document: { name: string }): Promise<boolean> {
     return this.files.has(document.name);
@@ -268,6 +272,54 @@ describe('attachDrawingPersistence', () => {
     await handle.prepareForGallery();
 
     expect(drawing.invalidated).toHaveLength(1);
+    handle.dispose();
+  });
+
+  it('closes the document and catalog files before the gallery opens', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+
+    expect(await handle.prepareForGallery()).toBe(true);
+
+    // The next page cannot open a file this page's worker still holds: OPFS
+    // grants one exclusive handle, and on iPad the old worker outlives the
+    // navigation long enough for the gallery's catalog read to collide.
+    expect([...io.closed].sort()).toEqual(['doc-a.srfn', CATALOG_FILE_NAME].sort());
+    handle.dispose();
+  });
+
+  it('releases the document and catalog files even when the flush fails', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+    expect(await handle.prepareForGallery()).toBe(true);
+    io.closed.clear();
+
+    drawing.store.add(stroke('unsaved'));
+    io.failingAppends.add('doc-a.srfn');
+
+    expect(await handle.prepareForGallery()).toBe(false);
+    expect([...io.closed].sort()).toEqual(['doc-a.srfn', CATALOG_FILE_NAME].sort());
     handle.dispose();
   });
 
