@@ -13,6 +13,7 @@ import type { PenSample } from '../tools/index.ts';
 import { FrameScheduler, syncCanvasSize, type Renderer, type TileCache } from '../render/index.ts';
 import type { PerfHud } from '../perf/hud.ts';
 import type { AppShell } from './shell.ts';
+import type { DebugChrome } from './debug-chrome.ts';
 
 /** Mutable state the frame body and input share. */
 export interface AppState {
@@ -28,6 +29,17 @@ export interface AppPieces {
   readonly renderer: Renderer;
   readonly hud: PerfHud;
   readonly scheduler: FrameScheduler;
+  /**
+   * The one object every panel of the debug chrome is bound to.
+   *
+   * Created by the composition root rather than inside either variant, because
+   * the HUD is shared by both and the drawing variant adds "Erase all" to the
+   * same instance. A panel joins by calling `register` during mounting, which
+   * applies the current visibility, so a late registration inherits the URL's
+   * `?hud=1` state. Without the register step the drawing variant would have to
+   * build a second instance, and the two surfaces could drift apart.
+   */
+  readonly debugChrome: DebugChrome;
 }
 
 /**

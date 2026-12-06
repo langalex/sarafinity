@@ -1,18 +1,34 @@
 /**
- * Size, opacity, and preset controls for the active tool (plan §7.5; M2-14).
+ * Size and preset controls for the active tool (plan §7.5; M2-14).
  *
  * Plan §7.6's rule decides the whole shape: **opacity is a tool setting, never a
  * per-swatch value**, and **colour is per tool**. So this bar edits whichever
  * tool is active — switching to the eraser moves the controls onto the eraser's
  * own size, and there is one bar rather than a set per tool. The colour has its
- * own control (the tray and the chip), so the bar deals only in the two numbers
- * and the preset.
+ * own control (the tray and the chip), so the bar deals only in size and preset.
+ *
+ * **The size is a circle, not a number.** The old readout said "10.5 px", which
+ * is accurate and abstract: the user had to imagine what ten and a half pixels
+ * looks like. The circle *is* that width, drawn at the thickness the tool will
+ * paint, with the tool's stored colour and opacity, so the control shows the mark
+ * rather than describing it. The slider, the label, and the circle's exact value
+ * in `aria-valuetext` keep it adjustable and accessible.
+ *
+ * **Opacity is not on the bar.** The plan wants opacity to stay a tool setting
+ * (§7.6) but the everyday case is the preset: Ink, Pencil, and Marker carry
+ * their own opacity, and a separate slider asked a child to reason about a
+ * percentage. The preset buttons still *set* opacity through the store, so the
+ * setting is unchanged in the model and in the file-independent state; it is
+ * simply not a second number the UI exposes. Nothing here reads or writes an
+ * opacity control because there is none.
  *
  * Accessibility and the interaction rules it implements:
  *
- * - **Real range inputs with names**, so a keyboard user can change size and
- *   opacity, and a screen reader announces "Size, 3".
- * - **A live value readout**, so the number is visible without dragging.
+ * - **A real range input with a name**, so a keyboard user can change size and a
+ *   screen reader announces "Size, 10.5 pixels".
+ * - **A live preview** in the tool's colour, with the exact value in
+ *   `aria-valuetext` and a tooltip, so hiding the number hides nothing from
+ *   assistive tech or a hover.
  * - **Presets as pressed buttons**, mirroring the tray's swatch pattern.
  * - **Writes flow through the settings store**, which clamps and persists; this
  *   file holds no state of its own and never touches the scene.
@@ -23,13 +39,13 @@
 
 import {
   MAX_WIDTH_PX,
-  MIN_OPACITY,
   MIN_WIDTH_PX,
   PALETTE_SWATCH_RING_HEX,
   TRAY_BACKGROUND_HEX,
   type ToolSettingsStore,
 } from '../tool-settings/index.ts';
 import { PEN_PRESETS } from '../scene/index.ts';
+import { previewSpec } from './tool-size-preview.ts';
 
 export interface ToolSettingsBarOptions {
   /** Where to mount; the bar positions itself over the canvas. */
@@ -64,14 +80,12 @@ const BAR_CSS = `
   color: ${PALETTE_SWATCH_RING_HEX};
   font: 12px/1.4 system-ui, -apple-system, sans-serif;
 }
-/* The readout column is sized for its widest value ("10.5 px" — four glyphs
-   plus the unit), not a round number: at 40px the longest size wrapped at the
-   space onto a second line and the whole bar grew a row taller as the slider
-   crossed a half pixel (M2-14). 52px is that worst case with slack for the
-   fallback system font; the slider keeps 1fr so only the readout flexes. */
+/* The trailing column is the live size circle. It reserves the largest preview
+   (MAX_WIDTH_PX, 64 px) so dragging the slider cannot reflow the bar, and the
+   circle is centred in it. */
 .tool-settings-field {
   display: grid;
-  grid-template-columns: 52px 1fr 52px;
+  grid-template-columns: 52px 1fr 72px;
   align-items: center;
   gap: 8px;
 }
@@ -79,12 +93,19 @@ const BAR_CSS = `
   width: 140px;
   accent-color: ${PALETTE_SWATCH_RING_HEX};
 }
-.tool-settings-value {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  /* A readout is one number and its unit; it must never wrap, or the bar's
-     height becomes a function of the slider position. */
-  white-space: nowrap;
+.tool-settings-preview {
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+}
+/* One element, resized by the painter to exactly the tool's width: at the
+   minimum it is a half-pixel disc, at the maximum a 64 px one. The ring keeps
+   even a hairline visible on the dark bar; it is drawn outside the box, so it
+   does not change the disc's measured diameter. */
+.tool-settings-preview-disc {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
 }
 .tool-settings-presets {
   display: flex;
@@ -123,9 +144,7 @@ const BAR_CSS = `
 /** The controls, kept so a settings change can repaint them without rebuilding. */
 interface Controls {
   readonly size: HTMLInputElement;
-  readonly sizeValue: HTMLSpanElement;
-  readonly opacity: HTMLInputElement;
-  readonly opacityValue: HTMLSpanElement;
+  readonly preview: HTMLSpanElement;
   readonly presets: ReadonlyMap<string, HTMLButtonElement>;
 }
 
@@ -146,17 +165,14 @@ export function mountToolSettingsBar(options: ToolSettingsBarOptions): ToolSetti
   bar.setAttribute('aria-label', BAR_LABEL);
 
   const sizeField = createSizeField(settings);
-  const opacityField = createOpacityField(settings);
   const presetButtons = createPresets(settings);
 
-  bar.append(sizeField.field, opacityField.field, buildPresetRow(presetButtons));
+  bar.append(sizeField.field, buildPresetRow(presetButtons));
   parent.append(style, bar);
 
   const controls: Controls = {
     size: sizeField.input,
-    sizeValue: sizeField.value,
-    opacity: opacityField.input,
-    opacityValue: opacityField.value,
+    preview: sizeField.preview,
     presets: presetButtons,
   };
   const paint = (): void => {
@@ -174,30 +190,16 @@ export function mountToolSettingsBar(options: ToolSettingsBarOptions): ToolSetti
   };
 }
 
-/** Builds the size control, writing the active tool's width. */
-function createSizeField(settings: ToolSettingsStore): RangeField {
+/** Builds the size row, writing the active tool's width. */
+function createSizeField(settings: ToolSettingsStore): PreviewField {
   return createRangeField({
     label: 'Size',
     min: MIN_WIDTH_PX,
     max: MAX_WIDTH_PX,
     step: 0.5,
-    format: (value) => `${String(Math.round(value * 10) / 10)} px`,
+    format: formatWidth,
     onInput: (value) => {
       settings.setWidth(settings.activeTool(), value);
-    },
-  });
-}
-
-/** Builds the opacity control, writing the active tool's opacity. */
-function createOpacityField(settings: ToolSettingsStore): RangeField {
-  return createRangeField({
-    label: 'Opacity',
-    min: MIN_OPACITY,
-    max: 1,
-    step: 0.05,
-    format: (value) => `${String(Math.round(value * 100))}%`,
-    onInput: (value) => {
-      settings.setOpacity(settings.activeTool(), value);
     },
   });
 }
@@ -233,33 +235,53 @@ function buildPresetRow(buttons: ReadonlyMap<string, HTMLButtonElement>): HTMLEl
   return group;
 }
 
-/** Repaints the controls from the active tool's settings. */
+/**
+ * Repaints the controls from the active tool's settings.
+ *
+ * The circle shows exactly what the next stroke will paint: the tool's stored
+ * width, colour, and opacity — the same values `createStyleResolver` hands the
+ * style table. Reading any of them from somewhere else (a preset default, a
+ * floor) would let the preview disagree with the ink.
+ */
 function paintControls(controls: Controls, settings: ToolSettingsStore): void {
   const values = settings.forTool(settings.activeTool());
+  const preview = previewSpec(values);
   controls.size.value = String(values.widthPx);
-  controls.sizeValue.textContent = `${String(Math.round(values.widthPx * 10) / 10)} px`;
-  controls.opacity.value = String(values.opacity);
-  controls.opacityValue.textContent = `${String(Math.round(values.opacity * 100))}%`;
+  controls.size.setAttribute('aria-valuetext', formatWidth(values.widthPx));
+  controls.size.title = formatWidth(values.widthPx);
+  controls.preview.style.width = `${String(preview.diameterPx)}px`;
+  controls.preview.style.height = `${String(preview.diameterPx)}px`;
+  controls.preview.style.background = preview.colorHex;
+  controls.preview.style.opacity = String(preview.opacity);
   for (const [id, button] of controls.presets) {
     button.setAttribute('aria-pressed', id === values.preset ? 'true' : 'false');
   }
 }
 
-/** One labelled range control plus its live readout. */
-interface RangeField {
+/** The human width used in `aria-valuetext` and the tooltip, e.g. "10.5 px". */
+function formatWidth(widthPx: number): string {
+  return `${String(Math.round(widthPx * 10) / 10)} px`;
+}
+
+/** One labelled range control with its live size preview. */
+interface PreviewField {
   readonly field: HTMLElement;
   readonly input: HTMLInputElement;
-  readonly value: HTMLSpanElement;
+  /** The circle whose box is resized to the tool's width. */
+  readonly preview: HTMLSpanElement;
 }
 
 /**
- * Builds a labelled range input.
+ * Builds a labelled range input with the live size circle in its trailing slot.
  *
  * The label is a real `<label for>` rather than `aria-label` alone, so the
- * control is discoverable by both assistive tech and click-to-focus.
+ * control is discoverable by both assistive tech and click-to-focus. The exact
+ * numeric value lives in the input's `aria-valuetext` and tooltip rather than a
+ * visible readout: the circle shows the size, the text keeps it precise for a
+ * screen reader and for hover.
  *
- * @param options - Label, bounds, step, display format, and the write callback.
- * @returns The row, its input, and its readout.
+ * @param options - Label, bounds, step, value format, and the write callback.
+ * @returns The row, its input, and the preview element to paint.
  */
 function createRangeField(options: {
   readonly label: string;
@@ -268,7 +290,7 @@ function createRangeField(options: {
   readonly step: number;
   readonly format: (value: number) => string;
   readonly onInput: (value: number) => void;
-}): RangeField {
+}): PreviewField {
   const { label, min, max, step, format, onInput } = options;
   const field = document.createElement('div');
   field.className = 'tool-settings-field';
@@ -284,15 +306,23 @@ function createRangeField(options: {
   input.min = String(min);
   input.max = String(max);
   input.step = String(step);
+  input.value = String(min);
   input.setAttribute('data-control', label.toLowerCase());
+  input.setAttribute('aria-valuetext', format(min));
   input.addEventListener('input', () => {
     onInput(Number(input.value));
   });
 
-  const value = document.createElement('span');
-  value.className = 'tool-settings-value';
-  value.textContent = format(Number(input.value));
+  // The slot is the grid's fixed trailing column, so the preview can grow to
+  // the largest size without moving the slider. The circle is decorative: the
+  // input already carries the value for assistive tech.
+  const slot = document.createElement('span');
+  slot.className = 'tool-settings-preview';
+  slot.setAttribute('aria-hidden', 'true');
+  const preview = document.createElement('span');
+  preview.className = 'tool-settings-preview-disc';
+  slot.append(preview);
 
-  field.append(text, input, value);
-  return { field, input, value };
+  field.append(text, input, slot);
+  return { field, input, preview };
 }

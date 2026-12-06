@@ -52,8 +52,11 @@ tray (M2-11) is docked at the bottom: one tap selects a palette swatch for the
 active tool, and `1`–`9`/`0` do the same from the keyboard. The chip above the
 tray shows the active colour and opens a shade sheet of five tints, five shades,
 and a grayscale row, with a recents row that appears once a shade has been used
-(M2-12). A settings bar at bottom-left carries the size and opacity sliders and
-the pen presets for whichever tool is active, and persists per tool (M2-14).
+(M2-12). A settings bar at bottom-left carries the size slider — shown as a
+circle drawn at exactly the tool's width, colour, and opacity — and the pen
+presets for whichever tool is active, and persists per tool (M2-14). There is no
+opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
+are hidden until a triple-tap reveals both (ADR 0014).
 `?mode=bench` keeps the M1 synthetic-document bench for measuring composite
 cost.
 
@@ -84,6 +87,7 @@ index.html
        ├─ src/app/app-boot.ts   shared scaffolding: camera, resize, scheduler, input host
        ├─ src/app/drawing-app.ts  the drawing variant: wires session + frame + input
        ├─ src/app/drawing.ts    the drawing session: scene, tool, commit path
+       ├─ src/app/debug-chrome.ts  shared visibility of the HUD + Erase all (ADR 0014)
        ├─ src/app/erase-all.ts  whole-drawing clear as one undo entry (ADR 0011)
        ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
        ├─ src/app/frame.ts      the per-frame body
@@ -331,8 +335,12 @@ seed.
 
 The HUD is hidden unless `?hud=1` or the user triple-taps the canvas;
 `attachHudTripleTap` in `hud.ts` is the DOM adapter, wired in `main.ts` so both
-app variants get it. The toggle calls `scheduler.requestFrame`, because the loop
-idles and a hidden HUD writes nothing.
+app variants get it. It toggles an `app/debug-chrome.ts` object rather than the
+HUD directly: the HUD and, in the drawing variant, the "Erase all" button
+register as panels of one shared visibility, so the gesture reveals both or
+neither (ADR 0014). The toggle calls `scheduler.requestFrame`, because the loop
+idles and a hidden HUD writes nothing. The HUD sits in the top-right corner,
+clear of the bottom chrome.
 
 The generator deliberately spreads geometry over a configurable area. The M0-2
 spike confined every stroke to a single 512-unit square, so it measured one
@@ -353,10 +361,11 @@ The pieces and their responsibilities:
 | `current-colour-chip.ts` | the always-visible active-colour button; shows the ink, opens the sheet (M2-11, M2-12) |
 | `shade-sheet.ts` | the sheet's open/close lifecycle: `role="dialog"`, Escape, outside-tap, focus return |
 | `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
-| `tool-settings-bar.ts` | size and opacity sliders plus preset buttons for the **active** tool (M2-14) |
+| `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
+| `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
-| `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty (ADR 0011) |
+| `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
 it is static chrome, not reactive scene state, and keeping it out of any framework
@@ -663,9 +672,11 @@ Two directions are worth naming because they are one step away from a cycle:
   opens a sheet derived from the active hue, a shade tap paints the exact
   composited colour (20% Ocean over white is checked against the computed
   `(213, 226, 239)`), the recents row appears only after a shade and restores it,
-  Escape and an outside tap dismiss, size changes the painted stroke, a preset
-  moves the opacity slider, and per-tool settings survive a reload with the
-  active tool restored.
+  Escape and an outside tap dismiss, size changes the painted stroke, the size
+  circle matches both a 30 px and a 1 px setting, there is no opacity slider and
+  a preset's 0.4 opacity shows in the circle, a triple-tap reveals the HUD and
+  "Erase all" together, and per-tool settings survive a reload with the active
+  tool restored.
 - **Fuzz** (fast-check + exhaustive): the container parser is fed every
   truncation offset, single-bit flips, and absurd length fields, and must never
   escape as anything but a `FileParseError`. The codec also has a round-trip

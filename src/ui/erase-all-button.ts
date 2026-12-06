@@ -8,8 +8,13 @@
  *
  * Where it sits and what it does:
  *
- * - **Docked above the history bar**, bottom-right, so a destructive action is
- *   not adjacent to the undo arrow a user might be aiming for. It shares the
+ * - **Hidden until a triple-tap reveals it**, together with the perf HUD. A
+ *   destructive control next to the undo arrow is one stray tap away from a
+ *   wiped drawing; behind a deliberate gesture it is available to the adult who
+ *   wants it and out of a child's way. The two diagnostic surfaces share one
+ *   visibility (`app/debug-chrome.ts`) so they cannot drift apart.
+ * - **Docked top-left** (top-right of the chip in landscape), clear of the
+ *   palette, the chip, the settings bar, and the history bar. It shares the
  *   panel colour so the chrome still reads as one system.
  * - **One tap clears everything as one undoable action.** It never re-enters
  *   the pen or eraser settings, and it never asks for confirmation: plan §6.5
@@ -50,6 +55,8 @@ export interface EraseAllButtonOptions {
 }
 
 export interface EraseAllButtonHandle {
+  /** Shows or hides the button; it is revealed with the HUD by a triple-tap. */
+  setVisible(visible: boolean): void;
   /** Removes the button and every listener it added. */
   dispose(): void;
 }
@@ -61,12 +68,21 @@ export const ERASE_ALL_LABEL = 'Erase all';
 const BUTTON_BACKGROUND_HEX = TRAY_BACKGROUND_HEX;
 const GLYPH_HEX = PALETTE_SWATCH_RING_HEX;
 
-/** Injected once; scoped by class name so it cannot restyle the app. */
+/**
+ * Injected once; scoped by class name so it cannot restyle the app.
+ *
+ * The button is **hidden until the triple-tap reveals it** (`app/debug-chrome.ts`)
+ * and docks top-left in portrait, where nothing else lives. It cannot sit
+ * bottom-right: the history bar and the palette tray are there. In landscape the
+ * chip takes the top-left corner, so the button sits immediately to its right —
+ * beside the thing it is diagnostic of, and clear of both the palette rail
+ * (which starts at the viewport's vertical midpoint) and the HUD (top-right).
+ */
 const BUTTON_CSS = `
 .erase-all-button {
   position: fixed;
-  right: calc(16px + env(safe-area-inset-right, 0px));
-  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  top: calc(16px + env(safe-area-inset-top, 0px));
   width: 48px;
   height: 48px;
   padding: 0;
@@ -75,7 +91,10 @@ const BUTTON_CSS = `
   background: ${BUTTON_BACKGROUND_HEX};
   color: ${GLYPH_HEX};
   font: 20px/1 system-ui, -apple-system, sans-serif;
-  display: grid;
+  /* Hidden by default; the shared debug-chrome visibility sets grid on reveal.
+     Declared once: two display rules here would make the visible state depend on
+     source order rather than on setVisible. */
+  display: none;
   place-items: center;
   cursor: pointer;
   touch-action: manipulation;
@@ -88,6 +107,13 @@ const BUTTON_CSS = `
 .erase-all-button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* The chip is a 56 px circle at the left edge; sit clear of it. */
+@media (orientation: landscape) and (min-width: 700px) {
+  .erase-all-button {
+    left: calc(84px + env(safe-area-inset-left, 0px));
+    top: calc(20px + env(safe-area-inset-top, 0px));
+  }
 }
 `;
 
@@ -127,6 +153,9 @@ export function mountEraseAllButton(options: EraseAllButtonOptions): EraseAllBut
   const unsubscribe = controls.subscribe(paint);
 
   return {
+    setVisible(visible: boolean): void {
+      button.style.display = visible ? 'grid' : 'none';
+    },
     dispose(): void {
       unsubscribe();
       button.remove();
