@@ -1,6 +1,6 @@
 # 0003 — Install the Claude Code CLI in the devcontainer
 
-- Status: accepted
+- Status: superseded by [0015](0015-devcontainer-opencode.md)
 - Date: 2026-11-29
 - Milestone: M0
 
