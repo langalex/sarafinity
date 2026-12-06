@@ -4,8 +4,33 @@
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
 version: 2
+
+# Patch and minor bumps are auto-merged once CI is green
+# (.github/workflows/dependabot-automerge.yml); majors wait for review.
 updates:
   - package-ecosystem: 'npm' # See documentation for possible values
     directory: '/' # Location of package manifests
     schedule:
       interval: 'daily'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    labels: ['dependencies', 'npm']
+
+  - package-ecosystem: 'docker'
+    directory: '/.devcontainer'
+    schedule:
+      interval: 'daily'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    labels: ['dependencies', 'docker']
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'daily'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    labels: ['dependencies', 'github-actions']
