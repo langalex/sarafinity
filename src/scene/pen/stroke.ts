@@ -27,11 +27,25 @@
  * fixed world-unit step stored a stroke drawn at 16× with vertices 16 screen
  * pixels apart, which outlines as straight segments rather than the curve the
  * user drew. Omitting `worldPerPx` means the 1:1 baseline.
+ *
+ * **Positions are stored relative to a per-stroke origin (ADR 0012).** The
+ * whole pipeline runs in absolute world coordinates — spline knots and the
+ * outline are computed there — and only the final centrelines are rebased onto
+ * `geometry.origin`, the centre of the stroke's bbox, in float64. That is what
+ * keeps a ten-pixel stroke at 16384× zoom and world (1e6, 1e6) from quantising
+ * to a single float32 value.
  */
 
 import { worldRectFromCorners, type WorldRect } from '../../shared/geometry.ts';
 import { penPreset, type PenPresetId } from '../presets.ts';
-import type { LayerId, ObjectId, PenStroke, StrokeGeometry, StyleId } from '../types.ts';
+import type {
+  LayerId,
+  ObjectId,
+  PenStroke,
+  StrokeGeometry,
+  StrokeOrigin,
+  StyleId,
+} from '../types.ts';
 import { buildOutline } from './outline.ts';
 import { resampleUniform } from './resample.ts';
 import { catmullRomChannels } from './spline.ts';
@@ -76,8 +90,14 @@ export interface BuildStrokeOptions {
 const MIN_SAMPLE_SPACING_PX = 0.25;
 /** Target spacing of the resampled centreline, in device pixels. */
 const RESAMPLE_STEP_PX = 1;
-/** The 1:1 baseline for a caller with no camera: one world unit per pixel. */
-const DEFAULT_WORLD_PER_PX = 1;
+/**
+ * The 1:1 baseline for a caller with no camera: one world unit per pixel.
+ *
+ * Exported so a caller that must apply a screen-space threshold *before* the
+ * stroke exists — the pen tool's tap test — uses the same baseline the stroke
+ * pipeline would.
+ */
+export const DEFAULT_WORLD_PER_PX = 1;
 /** Plan §6.6: a stroke may carry at most 10k points. */
 const MAX_VERTICES = 10_000;
 
@@ -130,8 +150,13 @@ export function buildPenStroke(
     }),
     thinned.pressures !== undefined,
   );
+  // Build the outline in **stroke-local** coordinates (ADR 0012). The outlineer
+  // treats a chord shorter than a magnitude-relative float32 noise floor as
+  // directionless; fed absolute world coordinates at 1e6 that floor is ~0.5
+  // world units, so every chord of a deep-zoom stroke reads as noise and the
+  // stroke flattens. Local coordinates put the floor at the stroke's own scale.
   const outline = buildOutline({
-    points: toFlatPoints(geometry),
+    points: toLocalPoints(geometry),
     widthWorld,
     // Presets differ in how lightly they let the stroke taper (M2-10); the bbox
     // must come from the same outline the rasterizer will rebuild, so the floor
@@ -147,7 +172,7 @@ export function buildPenStroke(
     id: options.id,
     layerId: options.layerId,
     z: options.z,
-    bbox: boundsOf(outline, geometry),
+    bbox: boundsOf(shiftOutline(outline, geometry.origin), geometry),
     styleId: options.styleId,
     seed: options.seed,
     geometry,
@@ -309,28 +334,58 @@ function pressuresOf(source: readonly number[], channelCount: number): number[] 
   return output;
 }
 
-/** Converts the interleaved resampled array into SoA geometry, float32-rounded. */
+/**
+ * Converts the interleaved resampled array into SoA geometry, rebased onto an
+ * origin and float32-rounded.
+ *
+ * The origin is the exact midpoint of the centreline's bounding box (ADR 0012),
+ * stored in float64. Offsets are then the stroke's own extent — a screenful at
+ * the zoom it was drawn — so their float32 quantum stays far below a device
+ * pixel no matter where the ink sits in the document.
+ */
 function toGeometry(smoothed: readonly number[], hasPressure: boolean): StrokeGeometry {
   const channelCount = hasPressure ? 3 : 2;
   const count = Math.floor(smoothed.length / channelCount);
+  const origin = originOf(smoothed, channelCount, count);
   const xs = new Float32Array(count);
   const ys = new Float32Array(count);
   for (let index = 0; index < count; index += 1) {
-    xs[index] = smoothed[index * channelCount] ?? 0;
-    ys[index] = smoothed[index * channelCount + 1] ?? 0;
+    xs[index] = (smoothed[index * channelCount] ?? 0) - origin.xWorld;
+    ys[index] = (smoothed[index * channelCount + 1] ?? 0) - origin.yWorld;
   }
   if (!hasPressure) {
-    return { xs, ys, pressure: null };
+    return { origin, xs, ys, pressure: null };
   }
   const pressure = new Float32Array(count);
   for (let index = 0; index < count; index += 1) {
     pressure[index] = smoothed[index * channelCount + 2] ?? 0;
   }
-  return { xs, ys, pressure };
+  return { origin, xs, ys, pressure };
 }
 
-/** Reconstructs flat positions from stored geometry. */
-function toFlatPoints(geometry: StrokeGeometry): number[] {
+/** The exact centre of the centreline bounds, in world units. */
+function originOf(
+  interleaved: readonly number[],
+  channelCount: number,
+  count: number,
+): StrokeOrigin {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < count; index += 1) {
+    const x = interleaved[index * channelCount] ?? 0;
+    const y = interleaved[index * channelCount + 1] ?? 0;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { xWorld: (minX + maxX) / 2, yWorld: (minY + maxY) / 2 };
+}
+
+/** The stored offsets as a flat position array, in stroke-local units. */
+function toLocalPoints(geometry: StrokeGeometry): number[] {
   const points: number[] = [];
   for (let index = 0; index < geometry.xs.length; index += 1) {
     points.push(geometry.xs[index] ?? 0, geometry.ys[index] ?? 0);
@@ -338,12 +393,27 @@ function toFlatPoints(geometry: StrokeGeometry): number[] {
   return points;
 }
 
+/** Reconstructs flat **world** positions from stored geometry by adding the origin. */
+function toFlatPoints(geometry: StrokeGeometry): number[] {
+  return shiftOutline(toLocalPoints(geometry), geometry.origin);
+}
+
+/** Translates a flat local polygon into world units. */
+function shiftOutline(points: readonly number[], origin: StrokeOrigin): number[] {
+  const shifted: number[] = [];
+  for (let index = 0; index < points.length; index += 2) {
+    shifted.push((points[index] ?? 0) + origin.xWorld, (points[index + 1] ?? 0) + origin.yWorld);
+  }
+  return shifted;
+}
+
 /**
  * Bounds of the drawn stroke, from its outline.
  *
- * The outline is derived from the float32-rounded geometry, so the stored bbox
- * and the stored points cannot disagree by a rounding error — which would let an
- * indexed object fall a float32-ulp outside the rect it was indexed with.
+ * The outline is derived from the float32-rounded, origin-rebased geometry, so
+ * the stored bbox and the stored points cannot disagree by a rounding error —
+ * which would let an indexed object fall a float32-ulp outside the rect it was
+ * indexed with.
  */
 function boundsOf(outline: readonly number[], geometry: StrokeGeometry): WorldRect {
   if (outline.length < 2) {

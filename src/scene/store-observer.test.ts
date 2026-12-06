@@ -15,7 +15,12 @@ function stroke(id: string): PenStroke {
     bbox: BBOX,
     styleId: 1,
     seed: 0,
-    geometry: { xs: new Float32Array([0, 10]), ys: new Float32Array([0, 10]), pressure: null },
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([0, 10]),
+      ys: new Float32Array([0, 10]),
+      pressure: null,
+    },
   };
 }
 

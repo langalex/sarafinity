@@ -21,6 +21,14 @@
  * keyed by `(objectId, styleRevision)`; that is a measured optimization with a
  * real memory cost, and there is no measurement yet to justify it. Rebuilding
  * per tile is O(points) and is what the 4 ms raster budget is checked against.
+ *
+ * **Stored positions are offsets from the stroke's own origin** (ADR 0012). The
+ * outline is built from those offsets directly — *not* from absolute world
+ * coordinates — because the outlineer's direction noise floor is
+ * magnitude-relative: at world 1e6 it treats every chord of a deep-zoom stroke
+ * as rounding noise and flattens the shape (measured at ~4 device px). The
+ * result is then translated by `origin − tileOrigin`, computed in float64, to
+ * land in tile-local units.
  */
 
 import { buildOutline, penPreset, type PenPresetId } from '../scene/index.ts';
@@ -72,7 +80,7 @@ export function outlineInTileSpace(
   tile: TileKey,
   preset?: PenPresetId,
 ): number[] {
-  const { xs, ys, pressure } = stroke.geometry;
+  const { xs, ys, pressure, origin: strokeOrigin } = stroke.geometry;
   const points: number[] = [];
   for (let index = 0; index < xs.length; index += 1) {
     points.push(xs[index] ?? 0, ys[index] ?? 0);
@@ -86,13 +94,14 @@ export function outlineInTileSpace(
   if (outline.length === 0) {
     return outline;
   }
+  // One f64 translation from stroke-local to tile-local. Subtracting both large
+  // origins in a single step keeps the result exact to a float64 ulp.
   const origin = tileWorldRect(tile);
+  const shiftX = strokeOrigin.xWorld - origin.minXWorld;
+  const shiftY = strokeOrigin.yWorld - origin.minYWorld;
   const local: number[] = [];
   for (let index = 0; index < outline.length; index += 2) {
-    local.push(
-      (outline[index] ?? 0) - origin.minXWorld,
-      (outline[index + 1] ?? 0) - origin.minYWorld,
-    );
+    local.push((outline[index] ?? 0) + shiftX, (outline[index + 1] ?? 0) + shiftY);
   }
   return local;
 }

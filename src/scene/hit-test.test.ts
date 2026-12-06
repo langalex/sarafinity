@@ -19,6 +19,7 @@ function line(lengthWorld = 100, pressure: readonly number[] | null = null): Pen
     styleId: 1,
     seed: 0,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs,
       ys,
       pressure: pressure === null ? null : Float32Array.from(pressure),
@@ -50,6 +51,7 @@ describe('hitTestStroke', () => {
     const elbow: PenStroke = {
       ...line(),
       geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
         xs: new Float32Array([0, 50, 50]),
         ys: new Float32Array([0, 0, 50]),
         pressure: null,
@@ -77,7 +79,12 @@ describe('hitTestStroke', () => {
     // degenerate one; it must be erasable at its point rather than throwing.
     const dot: PenStroke = {
       ...line(),
-      geometry: { xs: new Float32Array([10]), ys: new Float32Array([10]), pressure: null },
+      geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
+        xs: new Float32Array([10]),
+        ys: new Float32Array([10]),
+        pressure: null,
+      },
       bbox: { minXWorld: 5, minYWorld: 5, maxXWorld: 15, maxYWorld: 15 },
     };
     expect(hitTestStroke(dot, 10, probe(10, 10))).toBe(true);
@@ -104,5 +111,30 @@ describe('probeQueryRect', () => {
 
   it('rejects a negative half-width rather than shrinking the query into a cone', () => {
     expect(() => probeQueryRect(probe(0, 0, 2), -1)).toThrow(RangeError);
+  });
+});
+
+describe('hitTestStroke with origin-rebased geometry', () => {
+  it('adds the stroke origin back before measuring distance', () => {
+    // ADR 0012: stored positions are offsets from `geometry.origin`. A probe in
+    // world space must reach the stroke at the origin's world position, not at
+    // the offsets' unstored origin of zero.
+    const far: PenStroke = {
+      ...line(),
+      bbox: {
+        minXWorld: 1_000_000,
+        minYWorld: 1_000_000,
+        maxXWorld: 1_000_050,
+        maxYWorld: 1_000_005,
+      },
+      geometry: {
+        origin: { xWorld: 1_000_000, yWorld: 1_000_000 },
+        xs: new Float32Array([0, 50]),
+        ys: new Float32Array([0, 0]),
+        pressure: null,
+      },
+    };
+    expect(hitTestStroke(far, 10, probe(1_000_025, 1_000_000))).toBe(true);
+    expect(hitTestStroke(far, 10, probe(25, 0))).toBe(false);
   });
 });

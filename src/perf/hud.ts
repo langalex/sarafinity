@@ -8,7 +8,9 @@
  *
  * This is a debug affordance, not product chrome — it is hidden unless the URL
  * asks for it (`?hud=1`) or the user triple-taps the canvas (see
- * `attachHudTripleTap`).
+ * `attachHudTripleTap`). Where it sits is the top-right corner: the canvas's
+ * working area is the centre and the bottom edge is the palette, chip, settings
+ * bar, and history buttons, so the readout goes where nothing else lives.
  */
 
 import { TripleTapDetector, type TapPhase } from './triple-tap.ts';
@@ -73,8 +75,12 @@ export class PerfHud {
     this.element.setAttribute('aria-hidden', 'true');
     this.element.style.cssText = [
       'position:fixed',
-      'left:8px',
-      'bottom:8px',
+      // Top-right, clear of the palette (bottom centre), the chip (bottom
+      // centre), the settings bar (bottom-left), and the history buttons
+      // (bottom-right). Safari's rounded corners and browser chrome are why the
+      // safe-area inset is honoured on the right and top edges.
+      'top:calc(8px + env(safe-area-inset-top, 0px))',
+      'right:calc(8px + env(safe-area-inset-right, 0px))',
       'margin:0',
       'padding:8px 10px',
       'font:11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -85,6 +91,10 @@ export class PerfHud {
       'pointer-events:none',
       'white-space:pre',
       'z-index:10',
+      // The readout is wider than a phone; it must not overflow the right edge
+      // and push its own text off-screen.
+      'max-width:calc(100vw - 16px)',
+      'overflow:hidden',
     ].join(';');
     this.visible = initiallyVisible;
     this.element.style.display = initiallyVisible ? 'block' : 'none';
@@ -110,11 +120,16 @@ export class PerfHud {
     this.element.textContent = formatHud(state);
   }
 
-  /** Shows or hides the HUD. */
-  toggle(): boolean {
-    this.visible = !this.visible;
-    this.element.style.display = this.visible ? 'block' : 'none';
-    return this.visible;
+  /**
+   * Shows or hides the HUD explicitly.
+   *
+   * The triple-tap toggles the HUD together with the "Erase all" button through
+   * one shared visibility (`app/debug-chrome.ts`), so it needs a way to set the
+   * state rather than only flip it.
+   */
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.element.style.display = visible ? 'block' : 'none';
   }
 
   /** Removes the HUD from the DOM. */
@@ -123,26 +138,32 @@ export class PerfHud {
   }
 }
 
+/** What a triple-tap flips: the shared debug-chrome visibility. */
+interface ToggleTarget {
+  toggle(): boolean;
+}
+
 /**
- * Opens and closes the HUD with a triple-tap on `target`.
+ * Opens and closes the debug chrome with a triple-tap on `target`.
  *
  * The touch path for an iPad with no keyboard: once the app is installed the
  * `?hud=1` URL is unreachable, so this is the only way to reveal the readout on
- * device. The taps themselves commit no ink (a tap is not a stroke), so the
- * gesture is safe to make on the canvas.
+ * device. The same gesture reveals "Erase all", because the destructive action
+ * is deliberately not part of the everyday chrome. The taps themselves commit no
+ * ink (a tap is not a stroke), so the gesture is safe to make on the canvas.
  *
  * `requestFrame` is required because the loop idles (plan §4.2 invariant 9) and
  * `PerfHud.update` writes nothing while hidden: a toggle during idle would leave
  * an empty element until something else woke the loop.
  *
  * @param target - Element that receives the taps, usually the canvas container.
- * @param hud - The HUD to toggle.
+ * @param chrome - The shared visibility to flip (`app/debug-chrome.ts`).
  * @param requestFrame - Wakes the frame loop after a toggle.
  * @returns A disposer that removes both listeners.
  */
 export function attachHudTripleTap(
   target: HTMLElement,
-  hud: PerfHud,
+  chrome: ToggleTarget,
   requestFrame: () => void,
 ): () => void {
   const detector = new TripleTapDetector();
@@ -156,7 +177,7 @@ export function attachHudTripleTap(
       if (!fired) {
         return;
       }
-      hud.toggle();
+      chrome.toggle();
       requestFrame();
     };
   const down = onPointer('down');

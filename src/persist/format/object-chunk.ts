@@ -23,7 +23,7 @@ import type { SceneObject } from '../../scene/index.ts';
 import { ByteReader } from './byte-reader.ts';
 import { ByteWriter } from './byte-writer.ts';
 import { encodeChunk } from './chunk.ts';
-import { CHUNK_OBJECTS, CHUNK_SUMMARY, SUMMARY_ROW_BYTES } from './constants.ts';
+import { CHUNK_OBJECTS, CHUNK_SUMMARY, FORMAT_VERSION, SUMMARY_ROW_BYTES } from './constants.ts';
 import { FileParseError } from './errors.ts';
 import { readSceneObject, writeSceneObject } from './object-codec.ts';
 
@@ -143,10 +143,17 @@ export function decodeSummaries(payload: Uint8Array): BucketSummary[] {
  * @param payload - The bucket chunk's payload.
  * @param expectedCount - The count from the summary. A mismatch means the
  *   summary and the payload disagree, which is corruption.
+ * @param version - The container's format version, which the object decoder
+ *   needs to know whether a pen stroke carries an origin. Defaults to the
+ *   current version for a caller decoding bytes this build just wrote.
  * @returns The bucket's objects.
  * @throws FileParseError when the count disagrees or an object is invalid.
  */
-export function decodeBucket(payload: Uint8Array, expectedCount: number): SceneObject[] {
+export function decodeBucket(
+  payload: Uint8Array,
+  expectedCount: number,
+  version = FORMAT_VERSION,
+): SceneObject[] {
   const reader = new ByteReader(payload);
   const declaredCount = reader.u32();
   if (declaredCount !== expectedCount) {
@@ -157,7 +164,7 @@ export function decodeBucket(payload: Uint8Array, expectedCount: number): SceneO
   }
   const objects: SceneObject[] = [];
   for (let index = 0; index < declaredCount; index += 1) {
-    objects.push(readSceneObject(reader));
+    objects.push(readSceneObject(reader, version));
   }
   return objects;
 }

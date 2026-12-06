@@ -4,10 +4,26 @@ import { expect, test, type Page } from '@playwright/test';
  * The "Erase all" button, end to end.
  *
  * The unit suite proves the clear is one history entry and flushes the cache.
- * This proves the wiring: a named, 48 pt button is on screen, it starts disabled
- * on a fresh document, one tap removes all the ink, and — the thing a user would
- * notice first — a single undo brings the whole drawing back.
+ * This proves the wiring: the button is hidden until the triple-tap reveals the
+ * debug chrome (it is destructive, so it is not everyday chrome), then it is a
+ * named, 48 pt button, it starts disabled on a fresh document, one tap removes
+ * all the ink, and — the thing a user would notice first — a single undo brings
+ * the whole drawing back.
  */
+
+/** Reveals the debug chrome (HUD plus "Erase all") with a triple-tap. */
+async function revealDebugChrome(page: Page): Promise<void> {
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  if (box === null) {
+    throw new Error('scene canvas has no box');
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 3;
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  await expect(page.getByRole('button', { name: 'Erase all' })).toBeVisible();
+}
 
 /** Counts scene-canvas pixels that are not the paper background. */
 async function inkPixelCount(page: Page): Promise<number> {
@@ -55,12 +71,18 @@ async function drawStroke(page: Page, yFraction = 0.3): Promise<void> {
   await page.mouse.up();
 }
 
-test('the Erase all button is named, visible, and disabled on a fresh document', async ({
-  page,
-}) => {
+test('the Erase all button is hidden until the triple-tap reveals it', async ({ page }) => {
   await page.goto('/');
   const erase = page.getByRole('button', { name: 'Erase all' });
+  // A destructive control is not everyday chrome: one stray tap beside it would
+  // wipe a drawing. It is not in the tab order or the accessibility tree while
+  // hidden, so there is nothing to "accidentally" reach.
+  await expect(erase).toBeHidden();
+  await expect(erase).toHaveCount(0);
+
+  await revealDebugChrome(page);
   await expect(erase).toBeVisible();
+  // A fresh document has nothing to clear.
   await expect(erase).toBeDisabled();
 });
 
@@ -82,6 +104,7 @@ test('one tap removes all the ink and a single undo brings it back', async ({ pa
     .poll(async () => inkPixelCount(page), { timeout: 4000, intervals: [50, 100, 200] })
     .toBeGreaterThan(80);
 
+  await revealDebugChrome(page);
   const erase = page.getByRole('button', { name: 'Erase all' });
   await expect(erase).toBeEnabled();
   await erase.click();
@@ -102,6 +125,7 @@ test('one tap removes all the ink and a single undo brings it back', async ({ pa
 test('the button disables once the drawing is empty', async ({ page }) => {
   await page.goto('/');
   await drawStroke(page);
+  await revealDebugChrome(page);
   const erase = page.getByRole('button', { name: 'Erase all' });
   await expect(erase).toBeEnabled();
   await erase.click();
@@ -117,6 +141,7 @@ test('a whole-drawing clear survives a reload', async ({ page }) => {
     .poll(async () => inkPixelCount(page), { timeout: 4000, intervals: [50, 100, 200] })
     .toBeGreaterThan(40);
 
+  await revealDebugChrome(page);
   await page.getByRole('button', { name: 'Erase all' }).click();
   await expect
     .poll(async () => inkPixelCount(page), { timeout: 4000, intervals: [50, 100, 200] })

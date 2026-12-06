@@ -55,6 +55,8 @@ test('logs no console errors during boot', async ({ page }) => {
 });
 
 test('a triple-tap on the canvas toggles the HUD', async ({ page }) => {
+  // The HUD remains the touch path to a readout; the same gesture also reveals
+  // "Erase all", asserted separately below.
   await page.goto('/');
   const hud = page.locator('.perf-hud');
   await expect(hud).toBeHidden();
@@ -130,6 +132,53 @@ test('the HUD is hidden by default and appears with ?hud=1', async ({ page }) =>
   // hard-coded 16.6 ms (plan §2.2).
   await expect(page.locator('.perf-hud')).toContainText('fps target');
   await expect(page.locator('.perf-hud')).toContainText('budget');
+});
+
+test('the HUD sits in the top-right corner, clear of the bottom chrome', async ({ page }) => {
+  await page.goto('/?hud=1');
+  const hud = page.locator('.perf-hud');
+  await expect(hud).toBeVisible();
+  const hudBox = await hud.boundingBox();
+  expect(hudBox).not.toBeNull();
+
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  if (hudBox === null || viewport === null) {
+    return;
+  }
+  // The palette dock, the chip, the settings bar, and the history buttons all
+  // live on the bottom edge; the HUD moved top-right so it overlaps none of
+  // them. The assertion is about the corner, not an exact inset.
+  expect(hudBox.x + hudBox.width).toBeGreaterThan(viewport.width * 0.5);
+  expect(hudBox.y).toBeLessThan(viewport.height * 0.5);
+});
+
+test('a triple-tap reveals both the HUD and Erase all, and hides both', async ({ page }) => {
+  await page.goto('/');
+  const hud = page.locator('.perf-hud');
+  const erase = page.getByRole('button', { name: 'Erase all' });
+  await expect(hud).toBeHidden();
+  await expect(erase).toBeHidden();
+
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    return;
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  // One gesture, one meaning: the diagnostics appear together.
+  await expect(hud).toBeVisible();
+  await expect(erase).toBeVisible();
+
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+  await expect(hud).toBeHidden();
+  await expect(erase).toBeHidden();
 });
 
 test('dragging the canvas requests frames and leaves the canvas stable', async ({ page }) => {

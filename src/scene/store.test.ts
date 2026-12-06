@@ -17,6 +17,7 @@ function stroke(id: string, overrides: Partial<PenStroke> = {}): PenStroke {
     styleId: 1,
     seed: 42,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([0, 10]),
       ys: new Float32Array([0, 10]),
       pressure: null,
@@ -196,7 +197,9 @@ describe('UndoStack', () => {
     // push the total to 32 bytes, over budget, so the older entry is dropped.
     undo.push(store.apply({ kind: 'remove', id: objectId('a') }));
     undo.push(store.apply({ kind: 'remove', id: objectId('b') }));
-    expect(undo.retainedBytes()).toBe(16);
+    // Each 2-point stroke retains 16 bytes of SoA arrays plus the 16-byte
+    // float64 origin (ADR 0012).
+    expect(undo.retainedBytes()).toBe(32);
     expect(undo.depth()).toBe(1);
     undo.undo(store);
     // The newer remove is the one that survived, so `b` comes back, not `a`.

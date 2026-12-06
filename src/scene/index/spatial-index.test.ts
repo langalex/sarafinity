@@ -21,7 +21,12 @@ function objectAt(id: string, bbox: WorldRect): PenStroke {
     bbox,
     styleId: 1,
     seed: 1,
-    geometry: { xs: new Float32Array([0]), ys: new Float32Array([0]), pressure: null },
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([0]),
+      ys: new Float32Array([0]),
+      pressure: null,
+    },
   };
 }
 

@@ -50,8 +50,9 @@ export function createStyleResolver(
     const preset = penPreset(values.preset);
     // `screen = world × zoom`, so the on-screen setting divided by zoom is the
     // world width that renders at that thickness (ADR 0008). The camera clamps
-    // zoom to [0.02, 256]; guarding here keeps a mis-wired camera callback from
-    // handing `NaN` to the style table, which would reject the commit.
+    // zoom to [0.02, 16384] (ADR 0012); guarding here keeps a mis-wired camera
+    // callback from handing `NaN` to the style table, which would reject the
+    // commit.
     const zoom = camera().zoom;
     const widthWorld = values.widthPx / (Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
     return styles.intern({

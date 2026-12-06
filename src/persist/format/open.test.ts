@@ -14,6 +14,7 @@ function stroke(id: string, xWorld: number): SceneObject {
     styleId: 1,
     seed: 0,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([xWorld, xWorld + 10]),
       ys: new Float32Array([0, 10]),
       pressure: null,
@@ -57,7 +58,7 @@ describe('openContainerIndex', () => {
     if (summary === undefined) {
       return;
     }
-    const loaded = readBucketObjects(bytes, summary);
+    const loaded = readBucketObjects(bytes, summary, openContainerIndex(bytes).header.version);
     expect(loaded.map((object) => object.id)).toEqual(['a', 'b']);
   });
 
@@ -69,7 +70,7 @@ describe('openContainerIndex', () => {
       throw new Error('expected a summary');
     }
     const corrupt = { ...summary, offset: bytes.byteLength + 100 };
-    expect(() => readBucketObjects(bytes, corrupt)).toThrow(/FILE_CORRUPT_INDEX/);
+    expect(() => readBucketObjects(bytes, corrupt, 2)).toThrow(/FILE_CORRUPT_INDEX/);
   });
 
   it('finds the footer by arithmetic when the header pointer is wrong', () => {

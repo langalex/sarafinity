@@ -42,7 +42,7 @@ function strokeFrom(seed: number, index: number): PenStroke {
     bbox: { minXWorld: minX, minYWorld: minY, maxXWorld: maxX, maxYWorld: maxY },
     styleId: 1,
     seed,
-    geometry: { xs, ys, pressure },
+    geometry: { origin: { xWorld: 0, yWorld: 0 }, xs, ys, pressure },
   };
 }
 

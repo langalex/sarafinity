@@ -18,6 +18,7 @@ export {
   type PenStroke,
   type SceneObject,
   type StrokeGeometry,
+  type StrokeOrigin,
   type StyleId,
 } from './types.ts';
 export { retainedBytes, type SceneOp } from './ops.ts';
@@ -33,7 +34,12 @@ export {
   type PenPreset,
   type PenPresetId,
 } from './presets.ts';
-export { buildPenStroke, type BuildStrokeOptions, type RawSample } from './pen/stroke.ts';
+export {
+  DEFAULT_WORLD_PER_PX,
+  buildPenStroke,
+  type BuildStrokeOptions,
+  type RawSample,
+} from './pen/stroke.ts';
 export { hitTestCandidates, hitTestStroke, probeQueryRect, type EraseProbe } from './hit-test.ts';
 export {
   DEFAULT_PRESSURE_FLOOR,

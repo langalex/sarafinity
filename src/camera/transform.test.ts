@@ -53,8 +53,9 @@ describe('screenToWorld', () => {
 });
 
 describe('clampZoom', () => {
-  it('clamps above the plan A5 maximum of 256x', () => {
-    expect(clampZoom(1000)).toBe(256);
+  it('clamps above the ADR 0012 maximum of 16384x', () => {
+    expect(clampZoom(100_000)).toBe(16_384);
+    expect(clampZoom(16_384)).toBe(16_384);
   });
 
   it('clamps below the plan A5 minimum of 0.02x', () => {

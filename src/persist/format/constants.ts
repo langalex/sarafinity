@@ -11,8 +11,24 @@ export const MAGIC = 'SRFN';
 /** Footer block magic: ASCII "SRNF" (the header magic reversed). */
 export const FOOTER_MAGIC = 0x464e5253;
 
-/** The only format version this build writes and reads. */
-export const FORMAT_VERSION = 1;
+/**
+ * The format version this build writes.
+ *
+ * v2 (ADR 0012) added the per-stroke geometry origin: a stroke's `xs`/`ys` are
+ * offsets from an f64 `origin`, where v1 stored absolute world coordinates.
+ * v1 files still open — they are read with an implicit origin of `(0, 0)`, which
+ * reproduces their absolute coordinates exactly — and are rewritten as v2 on the
+ * next checkpoint. See {@link MIN_READABLE_VERSION}.
+ */
+export const FORMAT_VERSION = 2;
+
+/**
+ * The oldest version this build can read.
+ *
+ * v1 has a complete, tested migration (origin `(0, 0)`), so it must stay
+ * readable: refusing it would strand every document written before ADR 0012.
+ */
+export const MIN_READABLE_VERSION = 1;
 
 /** Default storage bucket edge: 4096 world units, eight lod-0 tiles across. */
 export const DEFAULT_CHUNK_SPAN_WORLD = 4096;

@@ -17,10 +17,18 @@
  * a tile at or below one screenful (512 device pixels), so the visible set is
  * bounded by the viewport, not by zoom.
  *
- * Keys are packed into a single number for `Map` lookup without string hashing
- * (plan §5.2). The layout is lod in the high bits and i/j biased into two
- * 20-bit fields; the lod itself is biased by `-MIN_LOD` so a negative level still
- * packs into a non-negative key.
+ * **Above lod 9 the pyramid reaches lod 15.** ADR 0012 raises the zoom ceiling
+ * from 256× to 16384×; at dpr 3 that is lod 15. The old pyramid topped out at
+ * lod 9, which would have upscaled tiles 64× at the new ceiling.
+ *
+ * **A tile address is `{i, j, lod}`, not a packed number.** A single safe
+ * integer could hold a lod and two 20-bit indices, which covered the old
+ * ±1e6-world-at-lod-9 ceiling exactly. At lod 15 a tile spans 1/64 world unit,
+ * so world 1e6 is tile 64,000,000 on that axis; two such indices plus the lod
+ * need 61 bits and a number is exact only to 53. Packing would alias distinct
+ * tiles onto one cache entry and paint the wrong content. `TileIndex`
+ * (`tile-index.ts`) therefore keys by the three fields in nested maps, and the
+ * index fields here stay unbounded (`Math.floor` of a finite quotient).
  */
 
 import type { CameraState } from '../camera/transform.ts';
@@ -30,8 +38,14 @@ import { isEmptyWorldRect, type WorldRect } from '../shared/geometry.ts';
 /** Tile edge in device pixels (plan §5.2). */
 export const TILE_SIZE_PX = 512;
 
-/** Highest LOD, per plan §5.2: 512/2^9 = 1 world unit per tile at lod 9. */
-export const MAX_LOD = 9;
+/**
+ * Highest LOD: 512/2^15 = 1/64 world units per tile at lod 15.
+ *
+ * ADR 0012: the zoom ceiling is 16384×, and `idealLod` folds `dpr` in, so a 3×
+ * display reaches lod 15. A ceiling above `MAX_LOD` is visible as an upscale,
+ * never as a missing tile.
+ */
+export const MAX_LOD = 15;
 
 /**
  * Coarsest LOD, derived from the plan's zoom floor (A5).
@@ -42,111 +56,11 @@ export const MAX_LOD = 9;
  */
 export const MIN_LOD = Math.floor(Math.log2(0.02));
 
-/** Half the addressable index range: `i` and `j` must land in `[-2^19, 2^19-1]`. */
-const INDEX_LIMIT = 2 ** 19;
-
-/** Bit widths of the packed key fields. */
-const INDEX_BITS = 20;
-const LOD_BITS = 4;
-
-/** Bias that maps `[MIN_LOD, MAX_LOD]` onto `[0, 2^LOD_BITS - 1]`. */
-const LOD_BIAS = -MIN_LOD;
-
 export interface TileKey {
   readonly i: number;
   readonly j: number;
   /** Level of detail in `[MIN_LOD, MAX_LOD]`; negative levels are coarser. */
   readonly lod: number;
-}
-
-/**
- * Packs a tile address into a `Map` key.
- *
- * Throws rather than aliasing: two distinct tiles sharing a key would silently
- * draw the wrong content, which is far harder to debug than a refused input.
- * Callers near the world edge clamp with {@link clampTileIndex} first.
- *
- * The lod is biased by `-MIN_LOD` before packing, so the coarsest level keys as
- * `0` and every level yields a non-negative value. The bias is stored back in
- * the low {@link LOD_BITS} as the *biased* lod, so decoding can recover the
- * level and detect a corrupt key.
- *
- * @param i - Tile column index, `[-2^19, 2^19-1]`.
- * @param j - Tile row index, `[-2^19, 2^19-1]`.
- * @param lod - Level of detail, `[MIN_LOD, MAX_LOD]`.
- * @returns A non-negative safe integer, unique per tile.
- * @throws RangeError when any component is non-integer or out of range.
- */
-export function encodeTileKey(i: number, j: number, lod: number): number {
-  if (
-    !Number.isInteger(i) ||
-    !Number.isInteger(j) ||
-    !Number.isInteger(lod) ||
-    i < -INDEX_LIMIT ||
-    i > INDEX_LIMIT - 1 ||
-    j < -INDEX_LIMIT ||
-    j > INDEX_LIMIT - 1 ||
-    lod < MIN_LOD ||
-    lod > MAX_LOD
-  ) {
-    throw new RangeError(
-      `tile address out of range: i=${String(i)} j=${String(j)} lod=${String(lod)}`,
-    );
-  }
-  const biasedI = i + INDEX_LIMIT;
-  const biasedJ = j + INDEX_LIMIT;
-  const biasedLod = lod + LOD_BIAS;
-  return (
-    ((biasedLod * 2 ** INDEX_BITS + biasedI) * 2 ** INDEX_BITS + biasedJ) * 2 ** LOD_BITS +
-    biasedLod
-  );
-}
-
-/**
- * Inverse of {@link encodeTileKey}.
- *
- * The lod is stored twice — in the high field and in the low {@link LOD_BITS} —
- * so that a key is non-negative for every valid address, and so a corrupt key is
- * detectable rather than silently decoding to a plausible tile. Both copies are
- * the *biased* lod; the returned address carries the real (possibly negative)
- * level.
- *
- * @param key - A key produced by {@link encodeTileKey}.
- * @returns The tile address.
- * @throws RangeError when the key is not a valid packed address.
- */
-export function decodeTileKey(key: number): TileKey {
-  if (!Number.isSafeInteger(key) || key < 0) {
-    throw new RangeError(`not a packed tile key: ${String(key)}`);
-  }
-  const biasedLod = key % 2 ** LOD_BITS;
-  const body = (key - biasedLod) / 2 ** LOD_BITS;
-  const biasedJ = body % 2 ** INDEX_BITS;
-  const packed = (body - biasedJ) / 2 ** INDEX_BITS;
-  const lodFromHigh = Math.floor(packed / 2 ** INDEX_BITS);
-  const biasedI = packed - lodFromHigh * 2 ** INDEX_BITS;
-  const lod = biasedLod - LOD_BIAS;
-  if (lodFromHigh !== biasedLod || lod < MIN_LOD || lod > MAX_LOD) {
-    throw new RangeError(`packed tile key is inconsistent: ${String(key)}`);
-  }
-  return {
-    i: biasedI - INDEX_LIMIT,
-    j: biasedJ - INDEX_LIMIT,
-    lod,
-  };
-}
-
-/**
- * Clamps a tile index into the packed-key range.
- *
- * @param index - Any integer tile index.
- * @returns The index clamped to `[-2^19, 2^19-1]`.
- */
-export function clampTileIndex(index: number): number {
-  if (!Number.isFinite(index)) {
-    return 0;
-  }
-  return Math.min(INDEX_LIMIT - 1, Math.max(-INDEX_LIMIT, Math.trunc(index)));
 }
 
 /**
@@ -166,18 +80,31 @@ export function tileSpanWorld(lod: number): number {
  * truncation would incorrectly place it in tile `0` and mirror the content
  * across the origin.
  *
+ * The index is *not* clamped. ADR 0012: at deep zoom a tile index is in the tens
+ * of millions, and clamping it would map every out-of-range tile onto one at the
+ * edge — the wrong content, painted silently. The only defined input space is
+ * the finite world, and a non-finite coordinate is a caller bug.
+ *
  * @param xWorld - World x.
  * @param yWorld - World y.
  * @param lod - Level of detail.
- * @returns The containing tile address, clamped to the addressable range.
+ * @returns The containing tile address.
+ * @throws RangeError when a coordinate is not finite or an index is not a safe
+ *   integer, which cannot address a tile exactly.
  */
 export function tileKeyAt(xWorld: number, yWorld: number, lod: number): TileKey {
+  if (!Number.isFinite(xWorld) || !Number.isFinite(yWorld)) {
+    throw new RangeError(
+      `tileKeyAt: world point must be finite, got (${String(xWorld)}, ${String(yWorld)})`,
+    );
+  }
   const span = tileSpanWorld(lod);
-  return {
-    i: clampTileIndex(Math.floor(xWorld / span)),
-    j: clampTileIndex(Math.floor(yWorld / span)),
-    lod,
-  };
+  const i = Math.floor(xWorld / span);
+  const j = Math.floor(yWorld / span);
+  if (!Number.isSafeInteger(i) || !Number.isSafeInteger(j)) {
+    throw new RangeError(`tileKeyAt: index out of the exact-integer range at lod ${String(lod)}`);
+  }
+  return { i, j, lod };
 }
 
 /**
@@ -281,7 +208,7 @@ export function tilesInvalidatedBy(dirtyWorld: WorldRect, lod: number): TileKey[
   const tiles: TileKey[] = [];
   for (let j = minJ; j <= maxJ; j += 1) {
     for (let i = minI; i <= maxI; i += 1) {
-      tiles.push({ i: clampTileIndex(i), j: clampTileIndex(j), lod });
+      tiles.push({ i, j, lod });
     }
   }
   return tiles;
@@ -291,9 +218,9 @@ export function tilesInvalidatedBy(dirtyWorld: WorldRect, lod: number): TileKey[
  * Chooses the LOD at which one world unit maps to about one device pixel.
  *
  * `lod = clamp(floor(log2(zoom · dpr)), MIN_LOD, MAX_LOD)` (plan §5.2, extended
- * downward by ADR 0011). `dpr` belongs here even though it is absent from the
- * projection: tiles are device-pixel bitmaps, so a retina display needs one LOD
- * step more at the same zoom.
+ * downward by ADR 0011 and upward by ADR 0012). `dpr` belongs here even though
+ * it is absent from the projection: tiles are device-pixel bitmaps, so a retina
+ * display needs one LOD step more at the same zoom.
  *
  * Below 1× zoom the expression is negative. Clamping it at 0 (the plan's
  * original form) would make a lod-0 tile cover more device pixels than its
@@ -343,11 +270,7 @@ export function visibleTiles(camera: CameraState, overscan = 1): TileKey[] {
   const tiles: TileKey[] = [];
   for (let j = minJ; j <= maxJ; j += 1) {
     for (let i = minI; i <= maxI; i += 1) {
-      tiles.push({
-        i: clampTileIndex(i),
-        j: clampTileIndex(j),
-        lod,
-      });
+      tiles.push({ i, j, lod });
     }
   }
   return tiles;

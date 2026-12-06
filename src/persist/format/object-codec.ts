@@ -7,6 +7,13 @@
  * that reloads is byte-identical to the one that was saved, which is what makes
  * "same seed, same render after reload" true.
  *
+ * **Version 2 stores the geometry origin (ADR 0012).** v1 wrote absolute world
+ * coordinates; v2 writes an f64 `origin` followed by float32 offsets from it,
+ * which is what lets a stroke drawn at 16384× zoom far from the world origin
+ * keep sub-pixel precision. A v1 record decodes with origin `(0, 0)` and its
+ * coordinates unchanged, so the migration is exact and needs no rewrite pass:
+ * the next checkpoint writes the loaded scene as v2.
+ *
  * Two boundary rules, both from AGENTS.md §14:
  *
  * - **Caps before allocation.** A point count larger than
@@ -23,6 +30,7 @@
 
 import type { PenStroke, SceneObject } from '../../scene/index.ts';
 import { objectId, layerId } from '../../scene/index.ts';
+import { FORMAT_VERSION, MIN_READABLE_VERSION } from './constants.ts';
 import type { ByteReader } from './byte-reader.ts';
 import type { ByteWriter } from './byte-writer.ts';
 import { FileParseError } from './errors.ts';
@@ -58,15 +66,18 @@ export function writeSceneObject(writer: ByteWriter, object: SceneObject): void 
  * Reads a scene object written by {@link writeSceneObject}.
  *
  * @param reader - The reader positioned at the object's kind tag.
+ * @param version - The container's format version, which decides whether a pen
+ *   stroke carries an origin. Defaults to the current version, so a caller that
+ *   is not decoding a container (a journal unit test) gets the current layout.
  * @returns The decoded object.
- * @throws FileParseError when the bytes are truncated, invalid, or of an
- *   unknown kind.
+ * @throws FileParseError when the bytes are truncated, invalid, of an unknown
+ *   kind, or from a version this build cannot read.
  */
-export function readSceneObject(reader: ByteReader): SceneObject {
+export function readSceneObject(reader: ByteReader, version = FORMAT_VERSION): SceneObject {
   const kind = reader.u8();
   switch (kind) {
     case KIND_PEN:
-      return readPenStroke(reader);
+      return readPenStroke(reader, version);
     default:
       throw new FileParseError('FILE_BAD_FIELD', `unknown scene object kind ${String(kind)}`);
   }
@@ -74,7 +85,7 @@ export function readSceneObject(reader: ByteReader): SceneObject {
 
 /** Encodes one pen stroke. */
 function writePenStroke(writer: ByteWriter, stroke: PenStroke): void {
-  const { xs, ys, pressure } = stroke.geometry;
+  const { origin, xs, ys, pressure } = stroke.geometry;
   if (xs.length !== ys.length) {
     throw new RangeError('pen stroke: xs and ys lengths disagree');
   }
@@ -90,10 +101,16 @@ function writePenStroke(writer: ByteWriter, stroke: PenStroke): void {
   writer.f64(stroke.z);
   writer.u32(stroke.styleId);
   writer.f64(stroke.seed);
-  writer.f32(stroke.bbox.minXWorld);
-  writer.f32(stroke.bbox.minYWorld);
-  writer.f32(stroke.bbox.maxXWorld);
-  writer.f32(stroke.bbox.maxYWorld);
+  // v2 stores the bbox in f64: it is the rect the spatial index and tile
+  // culling use, and an f32 bbox at world 1e6 would round inward by up to 0.03
+  // units — a thousand device pixels at the 16384x ceiling, which culls ink the
+  // stroke actually covers (ADR 0012).
+  writer.f64(stroke.bbox.minXWorld);
+  writer.f64(stroke.bbox.minYWorld);
+  writer.f64(stroke.bbox.maxXWorld);
+  writer.f64(stroke.bbox.maxYWorld);
+  writer.f64(origin.xWorld);
+  writer.f64(origin.yWorld);
   writer.u32(xs.length);
   writer.u8(pressure === null ? 0 : 1);
   writer.f32Array(xs);
@@ -104,16 +121,16 @@ function writePenStroke(writer: ByteWriter, stroke: PenStroke): void {
 }
 
 /** Decodes one pen stroke. */
-function readPenStroke(reader: ByteReader): PenStroke {
+function readPenStroke(reader: ByteReader, version: number): PenStroke {
   const id = objectId(readString(reader));
   const layer = layerId(readString(reader));
   const z = reader.f64();
   const styleId = reader.u32();
   const seed = reader.f64();
-  const minXWorld = reader.f32();
-  const minYWorld = reader.f32();
-  const maxXWorld = reader.f32();
-  const maxYWorld = reader.f32();
+  const minXWorld = readBboxValue(reader, version);
+  const minYWorld = readBboxValue(reader, version);
+  const maxXWorld = readBboxValue(reader, version);
+  const maxYWorld = readBboxValue(reader, version);
   if (
     !Number.isFinite(minXWorld + minYWorld + maxXWorld + maxYWorld) ||
     minXWorld > maxXWorld ||
@@ -121,6 +138,7 @@ function readPenStroke(reader: ByteReader): PenStroke {
   ) {
     throw new FileParseError('FILE_BAD_FIELD', 'pen stroke has an invalid bbox');
   }
+  const origin = readOrigin(reader, version);
   const pointCount = reader.u32();
   if (pointCount > MAX_STROKE_POINTS) {
     throw new FileParseError(
@@ -143,8 +161,43 @@ function readPenStroke(reader: ByteReader): PenStroke {
     bbox: { minXWorld, minYWorld, maxXWorld, maxYWorld },
     styleId,
     seed,
-    geometry: { xs, ys, pressure },
+    geometry: { origin, xs, ys, pressure },
   };
+}
+
+/**
+ * Reads one bbox bound in the version's width.
+ *
+ * v1 stored the bbox as f32; v2 widened it to f64 so a deep-zoom cull rect keeps
+ * its precision across a save (ADR 0012).
+ */
+function readBboxValue(reader: ByteReader, version: number): number {
+  return version < 2 ? reader.f32() : reader.f64();
+}
+
+/**
+ * Reads the geometry origin, or synthesises `(0, 0)` for a v1 record.
+ *
+ * v1 stored absolute world coordinates in `xs`/`ys`, so zero is the origin that
+ * reproduces them exactly (ADR 0012's migration). The version is validated here
+ * rather than assumed, because a caller could hand in a stale number.
+ */
+function readOrigin(
+  reader: ByteReader,
+  version: number,
+): { readonly xWorld: number; readonly yWorld: number } {
+  if (version < MIN_READABLE_VERSION) {
+    throw new FileParseError('UNSUPPORTED_VERSION', `version ${String(version)}`);
+  }
+  if (version < 2) {
+    return { xWorld: 0, yWorld: 0 };
+  }
+  const xWorld = reader.f64();
+  const yWorld = reader.f64();
+  if (!Number.isFinite(xWorld) || !Number.isFinite(yWorld)) {
+    throw new FileParseError('FILE_BAD_FIELD', 'pen stroke has a non-finite origin');
+  }
+  return { xWorld, yWorld };
 }
 
 /**

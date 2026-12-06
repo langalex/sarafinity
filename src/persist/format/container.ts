@@ -170,6 +170,7 @@ function assembleContainer(input: ContainerInput): ContainerParts {
   const journalStart = indexOffset + indexBytes;
   const fileLength = journalStart + journalBytes.byteLength;
   const footer: ContainerFooter = {
+    version: FORMAT_VERSION,
     indexOffset,
     indexBytes,
     journalStart,
@@ -203,6 +204,37 @@ function assembleContainer(input: ContainerInput): ContainerParts {
  *   journal is *not* an error; its intact prefix is returned.
  */
 export function parseContainer(bytes: Uint8Array): ParsedContainer {
+  const front = readFront(bytes);
+  const summaries = readSummaryTable(bytes, front.footer.indexOffset);
+  const objects = readAllBuckets(bytes, summaries, front.header.version);
+  // The journal runs from its start to EOF: appends grow the file past the
+  // footer's build-time `journalEnd`, so EOF, not that stale bound, is the end.
+  const journalBytes = bytes.subarray(front.footer.journalStart);
+  const decoded = decodeJournal(journalBytes, front.header.version);
+  return {
+    header: front.header,
+    documentId: front.manifest.documentId,
+    styles: front.manifest.styles,
+    summaries,
+    objects,
+    records: decoded.records,
+    journalLsn: front.footer.journalLsn,
+    checkpointLsn: front.footer.checkpointLsn,
+    journalStart: front.footer.journalStart,
+    journalEnd: bytes.byteLength,
+    journalIntactEnd: front.footer.journalStart + decoded.consumedBytes,
+  };
+}
+
+/** The header, manifest, and footer, cross-checked against each other. */
+interface ContainerFront {
+  readonly header: ContainerHeader;
+  readonly manifest: ReturnType<typeof decodeManifest>;
+  readonly footer: ContainerFooter;
+}
+
+/** Reads the fixed blocks at the front of the file. */
+function readFront(bytes: Uint8Array): ContainerFront {
   const header = readHeader(bytes.subarray(0, HEADER_BYTES));
   if (header.footerOffset === 0) {
     throw new FileParseError('FILE_CORRUPT_HEADER', 'no footer pointer');
@@ -216,16 +248,35 @@ export function parseContainer(bytes: Uint8Array): ParsedContainer {
   }
   const manifest = decodeManifest(meta.payload);
   const footer = readFooter(bytes, metaReader.offset(), bytes.byteLength);
+  // The header version is the one object records are decoded with; a footer
+  // claiming a different one is an inconsistent file (ADR 0012 migration).
+  if (footer.version !== header.version) {
+    throw new FileParseError(
+      'FILE_CORRUPT_FOOTER',
+      `footer version ${String(footer.version)} disagrees with header ${String(header.version)}`,
+    );
+  }
+  return { header, manifest, footer };
+}
 
-  const indexReader = new ByteReader(bytes, footer.indexOffset);
-  const summaryChunk = readChunk(indexReader);
+/** Reads the summary chunk at an offset. */
+function readSummaryTable(bytes: Uint8Array, indexOffset: number): BucketSummary[] {
+  const summaryChunk = readChunk(new ByteReader(bytes, indexOffset));
   if (summaryChunk.kind !== CHUNK_SUMMARY) {
     throw new FileParseError(
       'FILE_CORRUPT_INDEX',
       `expected summary chunk, got ${String(summaryChunk.kind)}`,
     );
   }
-  const summaries = decodeSummaries(summaryChunk.payload);
+  return decodeSummaries(summaryChunk.payload);
+}
+
+/** Decodes every bucket in summary order. */
+function readAllBuckets(
+  bytes: Uint8Array,
+  summaries: readonly BucketSummary[],
+  version: number,
+): SceneObject[] {
   const objects: SceneObject[] = [];
   for (const summary of summaries) {
     const bucketChunk = readChunk(new ByteReader(bytes, summary.offset));
@@ -235,26 +286,9 @@ export function parseContainer(bytes: Uint8Array): ParsedContainer {
         `bucket ${String(summary.bucketI)}:${String(summary.bucketJ)} has kind ${String(bucketChunk.kind)}`,
       );
     }
-    objects.push(...decodeBucket(bucketChunk.payload, summary.objectCount));
+    objects.push(...decodeBucket(bucketChunk.payload, summary.objectCount, version));
   }
-
-  // The journal runs from its start to EOF: appends grow the file past the
-  // footer's build-time `journalEnd`, so EOF, not that stale bound, is the end.
-  const journalBytes = bytes.subarray(footer.journalStart);
-  const decoded = decodeJournal(journalBytes);
-  return {
-    header,
-    documentId: manifest.documentId,
-    styles: manifest.styles,
-    summaries,
-    objects,
-    records: decoded.records,
-    journalLsn: footer.journalLsn,
-    checkpointLsn: footer.checkpointLsn,
-    journalStart: footer.journalStart,
-    journalEnd: bytes.byteLength,
-    journalIntactEnd: footer.journalStart + decoded.consumedBytes,
-  };
+  return objects;
 }
 
 /** Sums chunk lengths. */

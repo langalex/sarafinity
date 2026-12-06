@@ -22,7 +22,12 @@ function tinyStroke(index: number, xWorld: number, yWorld: number): PenStroke {
     },
     styleId: 1,
     seed: index,
-    geometry: { xs: new Float32Array([xWorld]), ys: new Float32Array([yWorld]), pressure: null },
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([xWorld]),
+      ys: new Float32Array([yWorld]),
+      pressure: null,
+    },
   };
 }
 

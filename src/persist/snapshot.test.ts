@@ -14,6 +14,7 @@ function stroke(id: string, xWorld: number): PenStroke {
     styleId: DEFAULT_STYLE_ID,
     seed: 0,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([xWorld, xWorld + 10]),
       ys: new Float32Array([0, 10]),
       pressure: null,

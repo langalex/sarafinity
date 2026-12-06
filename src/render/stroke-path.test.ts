@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vite-plus/test';
 import type { PenStroke } from '../scene/index.ts';
-import { layerId, objectId } from '../scene/index.ts';
+import { buildPenStroke, layerId, objectId } from '../scene/index.ts';
 import { tileWorldRect, type TileKey } from './tile-key.ts';
 import { cullToTile, outlineInTileSpace } from './stroke-path.ts';
 
@@ -15,6 +15,7 @@ function stroke(overrides: Partial<PenStroke> = {}): PenStroke {
     styleId: 1,
     seed: 1,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([0, 10]),
       ys: new Float32Array([0, 10]),
       pressure: null,
@@ -65,8 +66,10 @@ describe('cullToTile', () => {
 
 describe('outlineInTileSpace', () => {
   it('subtracts the tile origin so a far stroke keeps its local precision', () => {
-    // Plan §5.1: rasterize in tile-local coordinates. At lod 9 the tile span is
-    // one world unit, so this tile's origin is (1e6, 1e6).
+    // Plan §5.1 and ADR 0012: stored positions are offsets from the stroke's
+    // origin, and the tile origin is subtracted from the recovered world point.
+    // At lod 9 the tile span is one world unit, so this tile's origin is
+    // (1e6, 1e6) and the stroke starts exactly there.
     const far = stroke({
       bbox: {
         minXWorld: 1_000_000,
@@ -75,8 +78,9 @@ describe('outlineInTileSpace', () => {
         maxYWorld: 1_000_001,
       },
       geometry: {
-        xs: new Float32Array([1_000_000, 1_000_001]),
-        ys: new Float32Array([1_000_000, 1_000_001]),
+        origin: { xWorld: 1_000_000, yWorld: 1_000_000 },
+        xs: new Float32Array([0, 1]),
+        ys: new Float32Array([0, 1]),
         pressure: null,
       },
     });
@@ -92,6 +96,97 @@ describe('outlineInTileSpace', () => {
     }
   });
 
+  it('rasterizes a deep-zoom stroke built by the real pipeline without collapsing it', () => {
+    // The end-to-end precision guard for ADR 0012: build a ten-device-pixel
+    // stroke at the zoom ceiling far from the origin, then rasterize it into the
+    // tile that contains it. The outline must span roughly the stroke's world
+    // length plus its caps, not a sub-pixel smear.
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    const base = { xWorld: 1_000_000, yWorld: 1_000_000 };
+    const built = buildPenStroke(
+      {
+        id: objectId('deep'),
+        layerId: layerId('base'),
+        z: 0,
+        styleId: 1,
+        widthWorld: 2 / zoom,
+        seed: 1,
+        worldPerPx,
+      },
+      [
+        { xWorld: base.xWorld, yWorld: base.yWorld },
+        { xWorld: base.xWorld + 10 * worldPerPx, yWorld: base.yWorld },
+      ],
+    );
+    const tile: TileKey = { i: 128_000_000, j: 128_000_000, lod: 16 };
+    const outline = outlineInTileSpace(built, 2 / zoom, tile);
+    expect(outline.length).toBeGreaterThan(6);
+    const xs = outline.filter((_value, index) => index % 2 === 0);
+    const span = Math.max(...xs) - Math.min(...xs);
+    // Ten device px of centreline plus a half-width cap (2 px: a 2-CSS-px
+    // setting at dpr 2) at each end is 14 px of ink; a collapsed stroke would
+    // report one float32 quantum instead.
+    expect(span).toBeGreaterThan(13 * worldPerPx);
+    expect(span).toBeLessThan(15 * worldPerPx);
+  });
+
+  it('produces the same ink shape wherever the stroke sits, at the zoom ceiling', () => {
+    // ADR 0012 regression, measured through the real pipeline. The outline
+    // builder's direction noise floor is magnitude-relative; fed absolute world
+    // coordinates near 1e6 at 16384x, every chord read as rounding noise and the
+    // outline was locally rotated — a mean deviation of ~3 device px. Building
+    // in stroke-local coordinates makes the shape translation-invariant.
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    // lod 15 spans 0.015625 world units, so 1e6 is exactly tile 64,000,000.
+    const tileSpan = 512 / 2 ** 15;
+    expect(1_000_000 / tileSpan).toBe(64_000_000);
+    const buildAt = (xWorld: number, yWorld: number): PenStroke =>
+      buildPenStroke(
+        {
+          id: objectId(`at-${String(xWorld)}`),
+          layerId: layerId('base'),
+          z: 0,
+          styleId: 1,
+          widthWorld: 8 * worldPerPx,
+          seed: 1,
+          worldPerPx,
+        },
+        Array.from({ length: 41 }, (_value, step) => {
+          const t = step / 40;
+          return {
+            xWorld: xWorld + t * 120 * worldPerPx,
+            yWorld: yWorld + 60 * worldPerPx * Math.sin(t * Math.PI),
+          };
+        }),
+      );
+    const near = buildAt(0, 0);
+    const far = buildAt(1_000_000, 1_000_000);
+    // Rasterize each into the tile whose origin *is* the stroke's start, so both
+    // outlines are expressed relative to their own first point.
+    const nearOutline = outlineInTileSpace(near, 8 * worldPerPx, { i: 0, j: 0, lod: 15 });
+    const farOutline = outlineInTileSpace(far, 8 * worldPerPx, {
+      i: 64_000_000,
+      j: 64_000_000,
+      lod: 15,
+    });
+    expect(farOutline.length).toBe(nearOutline.length);
+    let maxDeviationWorld = 0;
+    for (let index = 0; index < nearOutline.length; index += 2) {
+      maxDeviationWorld = Math.max(
+        maxDeviationWorld,
+        Math.hypot(
+          (farOutline[index] ?? 0) - (nearOutline[index] ?? 0),
+          (farOutline[index + 1] ?? 0) - (nearOutline[index + 1] ?? 0),
+        ),
+      );
+    }
+    // A tenth of a device pixel; the absolute-coordinate version deviated by
+    // more than three full device pixels.
+    expect(maxDeviationWorld / worldPerPx).toBeLessThan(0.1);
+  });
+
   it('returns an even-length polygon closed on its first vertex', () => {
     const outline = outlineInTileSpace(stroke(), 4, tile0);
     expect(outline.length % 2).toBe(0);
@@ -102,7 +197,12 @@ describe('outlineInTileSpace', () => {
   it('widens the path by the style width in world units', () => {
     const line = stroke({
       bbox: { minXWorld: 0, minYWorld: -5, maxXWorld: 100, maxYWorld: 5 },
-      geometry: { xs: new Float32Array([0, 100]), ys: new Float32Array([0, 0]), pressure: null },
+      geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
+        xs: new Float32Array([0, 100]),
+        ys: new Float32Array([0, 0]),
+        pressure: null,
+      },
     });
     const narrow = outlineInTileSpace(line, 2, tile0);
     const wide = outlineInTileSpace(line, 16, tile0);
@@ -113,6 +213,7 @@ describe('outlineInTileSpace', () => {
   it('passes the pressure channel through so a tapered stroke stays tapered', () => {
     const tapered = stroke({
       geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
         xs: new Float32Array([0, 50, 100]),
         ys: new Float32Array([0, 0, 0]),
         pressure: new Float32Array([1, 0.5, 0.1]),
@@ -141,7 +242,12 @@ describe('outlineInTileSpace', () => {
 
   it('returns an empty polygon for geometry with fewer than two points', () => {
     const dot = stroke({
-      geometry: { xs: new Float32Array([5]), ys: new Float32Array([5]), pressure: null },
+      geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
+        xs: new Float32Array([5]),
+        ys: new Float32Array([5]),
+        pressure: null,
+      },
     });
     expect(outlineInTileSpace(dot, 4, tile0)).toEqual([]);
   });
@@ -160,7 +266,7 @@ describe('outlineInTileSpace', () => {
           const xs = new Float32Array(pairs.filter((_v, i) => i % 2 === 0));
           const ys = new Float32Array(pairs.filter((_v, i) => i % 2 === 1));
           const outline = outlineInTileSpace(
-            stroke({ geometry: { xs, ys, pressure: null } }),
+            stroke({ geometry: { origin: { xWorld: 0, yWorld: 0 }, xs, ys, pressure: null } }),
             widthWorld,
             tile0,
           );

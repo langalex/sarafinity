@@ -6,8 +6,10 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * The product rules under test are the ones a unit test cannot see: the sheet is
  * *behind the current-colour chip*, a sheet tap is one tap to a new ink colour,
- * the recents row appears only after a shade is used, and the size/opacity
- * controls edit the **active tool** and survive a reload.
+ * the recents row appears only after a shade is used, and the size controls edit
+ * the **active tool** and survive a reload. The size is shown as a circle drawn
+ * at the tool's true width, not a pixel number, and there is no opacity slider:
+ * the preset owns opacity.
  *
  * Where a colour assertion is needed, it reads the actual scene canvas rather
  * than the settings object: the contract is "the next stroke is that colour",
@@ -185,7 +187,9 @@ test('the recents row appears after a shade and brings back that colour', async 
   expect(chipBackground).toBe(hexToRgbStyle(chosen ?? '#000000'));
 });
 
-test('size and opacity are named controls that change the next stroke', async ({ page }) => {
+test('the size control is a named slider whose circle matches the drawn width', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
@@ -196,11 +200,35 @@ test('size and opacity are named controls that change the next stroke', async ({
 
   await page.goto('/');
   const size = page.getByRole('slider', { name: 'Size' });
-  const opacity = page.getByRole('slider', { name: 'Opacity' });
   await expect(size).toBeVisible();
-  await expect(opacity).toBeVisible();
+  // The number is hidden as a visible readout, but not from assistive tech: the
+  // slider announces the exact width it used to show.
+  await expect(size).toHaveAttribute('aria-valuetext', /\d+(\.\d+)? px/);
 
-  // A much wider line lays down more pixels than the default 3 px setting.
+  // A 30 px setting draws a 30 px mark, and the preview circle is that same
+  // width: the control shows the size instead of describing it.
+  await size.fill('30');
+  await expect(size).toHaveAttribute('aria-valuetext', '30 px');
+  const circle = page.locator('.tool-settings-preview-disc');
+  await expect(circle).toBeVisible();
+  const circleBox = await circle.boundingBox();
+  expect(circleBox).not.toBeNull();
+  if (circleBox === null) {
+    return;
+  }
+  expect(circleBox.width).toBeCloseTo(30, 0);
+
+  // The same holds at the tiny end: a 1 px setting is a 1 px disc, not a
+  // legible-but-larger stand-in, so the control never overstates the mark.
+  await size.fill('1');
+  await expect(size).toHaveAttribute('aria-valuetext', '1 px');
+  const hairline = await circle.boundingBox();
+  expect(hairline).not.toBeNull();
+  if (hairline === null) {
+    return;
+  }
+  expect(hairline.width).toBeCloseTo(1, 0);
+
   await size.fill('30');
   await drawStroke(page);
   // Poll the read, not a captured value: the tile rasterizes on a later frame.
@@ -214,26 +242,39 @@ test('size and opacity are named controls that change the next stroke', async ({
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('the settings bar keeps its height when the size readout is fractional', async ({ page }) => {
+test('the bar has no opacity slider; opacity follows the preset', async ({ page }) => {
+  await page.goto('/');
+  // Plan §7.6 keeps opacity a tool setting, but the everyday control is the
+  // preset. A second percentage slider asked a child to reason about a number.
+  await expect(page.getByRole('slider', { name: 'Opacity' })).toHaveCount(0);
+  // The marker preset still paints at its own 0.4 opacity; the circle previews
+  // it, so choosing a preset is still one tap rather than a preset plus a slider.
+  await page.getByRole('button', { name: 'Marker', exact: true }).click();
+  const opacity = await page
+    .locator('.tool-settings-preview-disc')
+    .evaluate((element) => getComputedStyle(element).opacity);
+  expect(Number(opacity)).toBeCloseTo(0.4, 1);
+});
+
+test('the settings bar keeps its height across every size', async ({ page }) => {
   await page.goto('/');
   const bar = page.getByRole('group', { name: 'Tool settings' });
   const size = page.getByRole('slider', { name: 'Size' });
 
-  // "10.5 px" is the widest readout the control can show: four glyphs plus the
-  // unit. It must stay on one line instead of wrapping at the space, which would
-  // add a text line and make the whole bar jump in height (M2-14 regression).
-  await size.fill('2');
+  // The preview circle's slot reserves the largest size (64 px), so dragging the
+  // slider from a hairline to a fat marker cannot make the bar jump (M2-14).
+  await size.fill('0.5');
   const resting = await bar.boundingBox();
   expect(resting).not.toBeNull();
 
-  await size.fill('10.5');
-  await expect(bar.locator('.tool-settings-value').first()).toHaveText('10.5 px');
-  const fractional = await bar.boundingBox();
-  expect(fractional).not.toBeNull();
-  if (resting === null || fractional === null) {
+  await size.fill('64');
+  const largest = await bar.boundingBox();
+  expect(largest).not.toBeNull();
+  if (resting === null || largest === null) {
     return;
   }
-  expect(fractional.height).toBe(resting.height);
+  expect(largest.height).toBe(resting.height);
+  expect(largest.width).toBe(resting.width);
 });
 
 test('tool settings persist per tool across a reload', async ({ page }) => {
@@ -260,21 +301,25 @@ test('tool settings persist per tool across a reload', async ({ page }) => {
   await expect(tray.getByRole('button', { name: 'Sun' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('opacity paints a translucent stroke yet keeps the exact colour', async ({ page }) => {
+test('the marker preset paints a translucent stroke yet keeps the exact colour', async ({
+  page,
+}) => {
   await page.goto('/');
   await page
     .getByRole('toolbar', { name: 'Colour palette' })
     .getByRole('button', { name: 'Ocean' })
     .click();
-  await page.getByRole('slider', { name: 'Opacity' }).fill('0.2');
+  await page.getByRole('button', { name: 'Marker', exact: true }).click();
   await page.getByRole('slider', { name: 'Size' }).fill('24');
   await drawStroke(page);
 
-  // Ocean (#2B6CB0) at 20% over white paper is exactly (213, 226, 239) in 8-bit
-  // sRGB: 0.2 × channel + 0.8 × 255, rounded. If opacity had been baked into a
-  // lighter colour instead, the pixels would not land on this value, and if it
-  // had been dropped they would be full-strength Ocean.
-  const composited = { r: 213, g: 226, b: 239 };
+  // The marker paints Ocean (#2B6CB0) at 40% over white paper: 0.4 × channel +
+  // 0.6 × 255, rounded, is (170, 196, 223) in 8-bit sRGB. The multiply blend
+  // darkens only overlapping passes, so a single stroke composites to this.
+  // If opacity had been baked into a lighter colour instead, the pixels would
+  // not land on this value, and if it had been dropped they would be
+  // full-strength Ocean.
+  const composited = { r: 170, g: 196, b: 223 };
   await expect
     .poll(async () => pixelsNear(page, composited, 4), {
       timeout: 4000,
@@ -349,9 +394,13 @@ test('the preset buttons change the next stroke and show the selection', async (
   await expect(marker).toHaveAttribute('aria-pressed', 'true');
   await expect(ink).toHaveAttribute('aria-pressed', 'false');
 
-  // The marker is a 0.4-opacity multiply; its opacity slider reflects that, so
-  // choosing a preset is one tap rather than a preset plus a manual slider.
-  await expect(page.getByRole('slider', { name: 'Opacity' })).toHaveValue('0.4');
+  // The marker is a 0.4-opacity multiply. With no opacity slider, the preview
+  // circle is where that shows: choosing a preset is one tap, and the circle
+  // fades with it.
+  const opacity = await page
+    .locator('.tool-settings-preview-disc')
+    .evaluate((element) => getComputedStyle(element).opacity);
+  expect(Number(opacity)).toBeCloseTo(0.4, 1);
 });
 
 test('a palette shortcut while the sheet is open updates the ink and dismisses', async ({

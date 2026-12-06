@@ -24,6 +24,12 @@
  * `seq` is the LSN. It is per-record and monotonic; replay applies records with
  * `seq > checkpointLsn` in order and ignores the rest, so replay is idempotent
  * per seq (plan §9.4).
+ *
+ * **Records are decoded with the container's version.** A v1 file's journal holds
+ * v1 object records (absolute coordinates, no origin); a v2 file's holds v2
+ * records (ADR 0012). The version is a property of the file, not of an individual
+ * record: a v1 journal cannot follow a v2 checkpoint, because a checkpoint
+ * rewrites the whole file and truncates the journal.
  */
 
 import { objectId, type SceneOp } from '../../scene/index.ts';
@@ -32,6 +38,7 @@ import { ByteWriter } from './byte-writer.ts';
 import { crc32 } from './crc32.ts';
 import { FileParseError } from './errors.ts';
 import { readSceneObject, writeSceneObject } from './object-codec.ts';
+import { FORMAT_VERSION } from './constants.ts';
 
 /** Record kinds. `op` is a scene mutation; the others are reserved markers. */
 export const RECORD_OP = 1;
@@ -118,7 +125,7 @@ export function encodeJournalRecords(records: readonly JournalRecord[]): Uint8Ar
  * @returns The intact records and the byte count they occupied.
  * @throws FileParseError when an intact record's payload is not decodable.
  */
-export function decodeJournal(bytes: Uint8Array): JournalDecodeResult {
+export function decodeJournal(bytes: Uint8Array, version = FORMAT_VERSION): JournalDecodeResult {
   const records: JournalRecord[] = [];
   const reader = new ByteReader(bytes);
   while (reader.remaining() > 0) {
@@ -137,14 +144,14 @@ export function decodeJournal(bytes: Uint8Array): JournalDecodeResult {
       return { records, consumedBytes: start, truncated: true };
     }
     reader.seek(start + 4 + bodyLength + CRC_BYTES);
-    const record = decodeBody(body, start);
+    const record = decodeBody(body, start, version);
     records.push(record);
   }
   return { records, consumedBytes: reader.offset(), truncated: false };
 }
 
 /** Decodes a verified record body, throwing a typed error on a bad payload. */
-function decodeBody(body: Uint8Array, start: number): JournalRecord {
+function decodeBody(body: Uint8Array, start: number, version: number): JournalRecord {
   const reader = new ByteReader(body);
   const type = reader.u8();
   const sequence = reader.u64();
@@ -152,7 +159,7 @@ function decodeBody(body: Uint8Array, start: number): JournalRecord {
     throw new FileParseError('FILE_BAD_FIELD', `unknown journal record type ${String(type)}`);
   }
   try {
-    return { sequence, op: readSceneOp(reader) };
+    return { sequence, op: readSceneOp(reader, version) };
   } catch (error) {
     if (error instanceof FileParseError) {
       throw new FileParseError(error.code, `record at ${String(start)}: ${error.detail}`);
@@ -192,10 +199,10 @@ export function writeSceneOp(writer: ByteWriter, op: SceneOp): void {
  *
  * @throws FileParseError when the bytes are truncated or the kind is unknown.
  */
-export function readSceneOp(reader: ByteReader): SceneOp {
+export function readSceneOp(reader: ByteReader, version = FORMAT_VERSION): SceneOp {
   const kind = reader.u8();
   if (kind === 1) {
-    return { kind: 'add', object: readSceneObject(reader) };
+    return { kind: 'add', object: readSceneObject(reader, version) };
   }
   if (kind === 2) {
     const byteLength = reader.u16();
