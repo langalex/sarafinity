@@ -111,12 +111,15 @@ browser, installed by `onCreateCommand` and pinned in their setup scripts:
 | Tool                | Package                            | Version | Script                |
 | ------------------- | ---------------------------------- | ------- | --------------------- |
 | Paseo daemon        | `@getpaseo/cli`                    | 0.18.1  | `setup-paseo.sh`      |
-| Claude Code         | `@anthropic-ai/claude-code`        | 2.1.332 | `setup-claude.sh`     |
+| OpenCode            | `opencode-ai`                      | 1.19.6  | `setup-opencode.sh`   |
 | Playwright Chromium | `@playwright/test` (devDependency) | 1.65.1  | `setup-playwright.sh` |
 
-`claude` is on `PATH` inside the container after creation. Create it once with
-`devcontainer up --workspace-folder .`, then run `claude` — the first run prompts
-for login, and credentials stay in the container's `~/.claude`.
+`opencode` is on `PATH` inside the container after creation. Create it once with
+`devcontainer up --workspace-folder .`, then run `opencode auth login` to
+connect a provider — credentials stay in the container's
+`~/.local/share/opencode/auth.json`. Paseo's `opencode` provider launches the
+same binary from the daemon's `PATH`; `paseo provider diagnostic opencode`
+shows what it resolved.
 
 Two container ports are published to host loopback by `runArgs` in
 `devcontainer.json`: the Paseo daemon at `127.0.0.1:6768` (container `6767`) and
@@ -138,22 +141,44 @@ e2e test fails in milliseconds before its body runs. The script runs `npm ci`
 when `node_modules` is absent, refreshes the apt index, then runs
 `playwright install --with-deps chromium`.
 
-## Claude Code settings in this repo
+## OpenCode settings in this repo
 
-The committed `.claude/settings.json` is team configuration for Claude Code in
-this checkout. It currently disables AI attribution trailers on commits and PRs
-(`attribution`), matching AGENTS.md §2.3. Personal preferences belong in
-`.claude/settings.local.json`, which is gitignored.
+The committed `opencode.json` at the repository root is team configuration for
+OpenCode in this checkout:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "formatter": false,
+  "share": "disabled",
+  "autoupdate": false
+}
+```
+
+`formatter: false` keeps `vp fmt` as the only formatter (AGENTS.md §11);
+OpenCode would otherwise format files with its own formatter after edits.
+`share: "disabled"` makes it impossible to upload a session transcript.
+`autoupdate: false` stops update checks against the pinned binary. The schema
+in 1.19.6 also documents `update: "disable"`, but the installed binary drops
+that key; `autoupdate` is the one `opencode debug config` echoes back. OpenCode
+also drops unrecognized keys without an error, so verify a new setting with
+`opencode debug config` rather than assuming it took effect.
+
+OpenCode reads `AGENTS.md` from the workspace automatically, so the engineering
+rules need no per-tool copy. Credentials are per-user and untracked, under
+`~/.local/share/opencode/auth.json`.
 
 Upgrading a tool means editing the pinned version and recreating the container
-(`onCreateCommand` runs once per container); for Claude Code a `setup-claude.sh`
+(`onCreateCommand` runs once per container); for OpenCode a `setup-opencode.sh`
 run inside an existing container is enough to upgrade in place. Playwright's
 version is `@playwright/test` in `package.json`, not a pin in the script.
 
-Both decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for the daemon
-and [0003](adr/0003-devcontainer-claude-code.md) for Claude Code (it records why
-the install needs `--allow-scripts` on npm 12). Host-side daemon registration and
-the port mapping are in `.devcontainer/README.md`.
+Both devcontainer decisions have ADRs: [0002](adr/0002-devcontainer-paseo.md) for
+the daemon and [0012](adr/0012-devcontainer-opencode.md) for OpenCode (it records
+why the install needs `--allow-scripts` on npm 12). ADR
+[0003](adr/0003-devcontainer-claude-code.md) is superseded by 0012 and kept for
+history. Host-side daemon registration and the port mapping are in
+`.devcontainer/README.md`.
 
 ## M0 device spikes
 

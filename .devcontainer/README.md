@@ -1,7 +1,7 @@
 # Devcontainer
 
 A Node 26 environment matching `package.json` (`engines.node: >=26.0.0`), with
-the Paseo CLI and its daemon, the Claude Code CLI, and Playwright's Chromium
+the Paseo CLI and its daemon, the OpenCode CLI, and Playwright's Chromium
 browser set up, and both the daemon and the app's dev server reachable from the
 host.
 
@@ -22,23 +22,30 @@ added does not pick it up until it is recreated (`devcontainer up --rebuild`, or
 "Rebuild Container" in the editor). To apply only a setup-script change, run that
 script by hand instead.
 
-## Run Claude Code inside the container
+## Run OpenCode inside the container
 
-`claude` is on `PATH` after creation. The first run prompts for login; the
-credentials live in the container's `~/.claude`, not on the host.
+`opencode` is on `PATH` after creation. Connect a provider with
+`opencode auth login`; credentials live in the container's
+`~/.local/share/opencode/auth.json`, not on the host.
 
 ```bash
-claude --version   # → 2.1.332 (Claude Code)
+opencode --version        # → 1.19.6
+opencode auth login       # connect a provider once
 ```
 
-The version is pinned in `setup-claude.sh`. A new pin takes effect on the next
+The version is pinned in `setup-opencode.sh`. A new pin takes effect on the next
 container creation, or immediately by running
-`bash .devcontainer/setup-claude.sh` inside a running container (see
+`bash .devcontainer/setup-opencode.sh` inside a running container (see
 [Use it](#use-it)).
 
-The committed `.claude/settings.json` turns off AI attribution trailers on
-commits and PRs (AGENTS.md §2.3). It applies to every Claude Code session in
-this checkout, including the container's.
+Paseo's `opencode` provider launches this binary from the daemon's `PATH`;
+`paseo provider diagnostic opencode` reports the resolved path and version.
+OpenCode reads `AGENTS.md` from the workspace automatically, so this
+repository's engineering rules apply without extra configuration.
+
+The committed `opencode.json` at the repository root disables OpenCode's
+formatter (`vp fmt` is the only formatter, AGENTS.md §11), session sharing, and
+update checks. See [ADR 0012](../docs/adr/0012-devcontainer-opencode.md).
 
 ## Connect from the host
 
@@ -100,7 +107,7 @@ conflict with the published dev server.
 | `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server).     |
 | `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                            |
 | `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.           |
-| `setup-claude.sh`        | `onCreateCommand`: installs the Claude Code CLI and verifies the binary. Runs once per container creation.         |
+| `setup-opencode.sh`      | `onCreateCommand`: installs the OpenCode CLI and verifies the binary. Runs once per container creation.            |
 | `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation. |
 | `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                            |
 
@@ -118,12 +125,12 @@ publish anything at the Docker level.
 Setup uses `paseo daemon config set`, not `paseo onboard` (which prompts) and not
 `PASEO_LISTEN` (which the supervisor does not forward to the daemon worker).
 
-Claude Code is installed with `--allow-scripts=@anthropic-ai/claude-code`.
-npm 12 blocks lifecycle scripts by default, and the package's `postinstall` is
-what places the native binary — blocked, the install still exits 0 and `claude`
-fails with "native binary not installed". `setup-claude.sh` therefore checks
-`claude --version` rather than trusting npm's exit code. See
-[ADR 0003](../docs/adr/0003-devcontainer-claude-code.md).
+OpenCode is installed with `--allow-scripts=opencode-ai`. npm 12 blocks
+lifecycle scripts by default, and the package's `postinstall` is what places the
+platform binary — blocked, the install still exits 0 and `opencode` then exits 1
+with "opencode-ai's postinstall script was not run". `setup-opencode.sh`
+therefore checks `opencode --version` rather than trusting npm's exit code. See
+[ADR 0012](../docs/adr/0012-devcontainer-opencode.md).
 
 Playwright's browser download alone is not enough: Chromium links against system
 libraries (`libnspr4`, `libnss3`, `libgbm`, `libatk-1.0`, and others) that the
