@@ -30,16 +30,23 @@ A tile is `(i, j, lod)` covering world rect
 - **World-aligned, not screen-aligned.** The same world region always maps to the
   same cache entry, which is the entire reason the cache stays warm while
   panning.
-- **Packed keys.** `(lod, i, j)` is packed into one safe integer for `Map`
-  lookup. Out-of-range indices throw instead of aliasing; a shared key would draw
-  the wrong tile silently. The lod is stored in both a high field and the low four
-  bits so a corrupt key is detectable.
-- **Addressable range** is `i, j ∈ [-2^19, 2^19)` and `lod ∈ [0, 9]`, consistent
-  with the plan's ±1e6 world bound at lod 9.
+- **Exact addresses, not packed keys.** A tile address is `{i, j, lod}`. The
+  cache and the dirty queue store it in a `TileIndex` (three nested `Map`s), so
+  an index stays exact at any depth. The previous packed safe-integer key held
+  two 20-bit indices and a 4-bit lod; at the current ceiling a world coordinate
+  of 1e6 is tile 64,000,000 on an axis at lod 15, and two such indices plus the
+  lod do not fit 53 exact bits (ADR 0012). Packing would alias distinct tiles
+  onto one bitmap.
+- **Addressable range** is every safe-integer index at `lod ∈ [MIN_LOD, MAX_LOD]`
+  — in practice far beyond the ±1e6 world bound on both axes.
 
 ## LOD selection
 
-`idealLod = clamp(floor(log2(zoom × dpr)), 0, 9)`.
+`idealLod = clamp(floor(log2(zoom × dpr)), MIN_LOD, MAX_LOD)`.
+
+`MAX_LOD` is 15, which covers `zoom × dpr` up to 2¹⁵ (16384× at dpr 2) after
+ADR 0012 raised the zoom ceiling from 256×. `MIN_LOD` is `floor(log2(0.02)) = -6`,
+so the pyramid extends below lod 0 as the zoom floor requires.
 
 `dpr` belongs here even though it is absent from the camera projection: tiles are
 device-pixel bitmaps, so a retina display needs one extra LOD step at the same
@@ -120,6 +127,15 @@ path has the same detail at every zoom. A caller with no camera (the bench, a
 test) gets `worldPerPx = 1`, the 100% CSS-pixel baseline, which is the old
 fixed-step behaviour.
 
+**Stored positions are origin-relative.** A stroke's `xs`/`ys` are float32
+offsets from `geometry.origin`, an f64 world point at the centre of the stroke's
+bounds (ADR 0012). The pipeline runs in absolute world coordinates and rebases
+only the final centreline, so the float32 quantum depends on the stroke's extent
+— always a screenful at the zoom it was drawn — rather than on how far the
+document extends. Every consumer adds the origin back before using a coordinate
+in world space; `outlineInTileSpace` translates by `origin − tileOrigin` in one
+float64 step.
+
 **The base width is screen-space.** The tool's width setting is in CSS pixels
 (`widthPx`); the app divides it by the camera zoom when it interns the style, so
 `widthWorld = widthPx / zoom` (ADR 0008). A stroke drawn at 4× zoom therefore
@@ -128,6 +144,10 @@ screen as one drawn at 1×. The conversion happens once, at the gesture boundary
 raster and composite never read the live zoom to scale a committed stroke, which
 is what keeps tiles world-aligned and a stroke identical after pan, zoom, and
 reload.
+
+The pen tool's "tap, not a stroke" threshold is also screen-space (0.5 device
+pixels): at 16384× a world-fixed half-unit threshold is thousands of pixels of
+travel, so a deliberate line would be refused as a tap (ADR 0012).
 
 Four order/shape rules with a real bug behind them:
 

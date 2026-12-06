@@ -22,7 +22,13 @@
 import { ByteReader } from './byte-reader.ts';
 import { ByteWriter } from './byte-writer.ts';
 import { crc32 } from './crc32.ts';
-import { DEFAULT_CHUNK_SPAN_WORLD, FORMAT_VERSION, HEADER_BYTES, MAGIC } from './constants.ts';
+import {
+  DEFAULT_CHUNK_SPAN_WORLD,
+  FORMAT_VERSION,
+  HEADER_BYTES,
+  MAGIC,
+  MIN_READABLE_VERSION,
+} from './constants.ts';
 import { FileParseError } from './errors.ts';
 
 /** The values the header carries. */
@@ -75,7 +81,7 @@ export function buildHeader(header: ContainerHeader): Uint8Array {
  * @param bytes - At least {@link HEADER_BYTES} bytes from offset 0.
  * @returns The validated header.
  * @throws FileParseError with `FILE_TRUNCATED`, `FILE_BAD_MAGIC`,
- *   `FILE_CORRUPT_HEADER`, or `UNSUPPORTED_VERSION`.
+ *   `FILE_CORRUPT_HEADER`, `FILE_BAD_VERSION`, or `UNSUPPORTED_VERSION`.
  */
 export function readHeader(bytes: Uint8Array): ContainerHeader {
   const reader = new ByteReader(bytes);
@@ -90,7 +96,8 @@ export function readHeader(bytes: Uint8Array): ContainerHeader {
   if (version > FORMAT_VERSION) {
     throw new FileParseError('UNSUPPORTED_VERSION', `version ${String(version)}`);
   }
-  if (version !== FORMAT_VERSION) {
+  // Older versions are readable while a migration exists (v1 → v2, ADR 0012).
+  if (version < MIN_READABLE_VERSION) {
     throw new FileParseError('FILE_BAD_VERSION', `version ${String(version)}`);
   }
   const flags = reader.u16();

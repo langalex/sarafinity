@@ -47,6 +47,7 @@ function stroke(
     styleId: options.styleId ?? 1,
     seed: 1,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([bbox.minXWorld, bbox.maxXWorld]),
       ys: new Float32Array([bbox.minYWorld, bbox.maxYWorld]),
       pressure: null,

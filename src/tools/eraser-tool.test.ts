@@ -30,6 +30,7 @@ function line(id: string, styleId: StyleId, overrides: Partial<PenStroke> = {}):
     styleId,
     seed: 0,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([0, 100]),
       ys: new Float32Array([0, 0]),
       pressure: null,
@@ -101,6 +102,7 @@ describe('EraserTool', () => {
       line('b', styleId, {
         bbox: { minXWorld: 0, minYWorld: -1, maxXWorld: 100, maxYWorld: 9 },
         geometry: {
+          origin: { xWorld: 0, yWorld: 0 },
           xs: new Float32Array([0, 100]),
           ys: new Float32Array([4, 4]),
           pressure: null,
@@ -161,6 +163,7 @@ describe('EraserTool', () => {
       line('far', styles.intern(STYLE_SPEC), {
         bbox: { minXWorld: 0, minYWorld: 25, maxXWorld: 100, maxYWorld: 35 },
         geometry: {
+          origin: { xWorld: 0, yWorld: 0 },
           xs: new Float32Array([0, 100]),
           ys: new Float32Array([30, 30]),
           pressure: null,

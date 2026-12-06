@@ -40,7 +40,7 @@ A local-first drawing app with:
 | A2 | Single-user, single active tab per document. **No cloud sync, no accounts, no collaboration.** | **Decided** |
 | A3 | Working document sizes: **10k–250k objects, 10MB–500MB files**. | Assumed; validate in M0 |
 | A4 | Supported browsers: **iPadOS 17+ Safari on M1+ iPads** (launch gate), desktop Chromium for development, Android 10+ Chrome best-effort. Firefox and desktop Safari are unsupported. | Launch gate decided; Android level assumed |
-| A5 | World coordinates bounded to roughly **±1,000,000 world units**, zoom range **0.02×–256×**. | Assumed; may tune in M0 |
+| A5 | World coordinates bounded to roughly **±1,000,000 world units**, zoom range **0.02×–16384×**. | Tuned post-M2: ceiling raised from 256× by ADR 0012 |
 | A6 | The app ships as a **PWA** (installable, offline app shell). A native wrapper (Capacitor) is a contingency only if the web platform proves unable to meet the file or perf bar. | Assumed |
 | A7 | Fonts used for document text are **bundled open-source fonts**; system fonts are a fallback, not a fidelity guarantee. | Assumed |
 | A8 | Layers exist in the **file format and model from day one**, but the v1 UI may expose only one layer. | Assumed |
@@ -196,20 +196,20 @@ screen = (world − camera.center) * zoom * dpr + viewportOrigin
 
 Camera transform is applied at composite time (`ctx.setTransform`), not baked into stored geometry.
 
-**Float precision guard:** with Float32 geometry coordinates and a world bound of ±1e6, the quantum at the far edge is roughly 1e-1 units; at 256× zoom that is ~25 px — unacceptable. Mitigations, in order:
+**Float precision guard:** with Float32 geometry coordinates and a world bound of ±1e6, the quantum at the far edge is roughly 1e-1 units; at 256× zoom that is ~25 px — unacceptable. Mitigations, in order (implemented by ADR 0012 via per-stroke origin-relative geometry):
 
 1. Store geometry in world coordinates as Float32 (compact), but **rasterize tiles in tile-local coordinates** (subtract tile origin before building paths). This keeps full precision where it matters.
 2. For very high zoom (≥ 32×), apply a **local origin offset** per tile/viewport when drawing text and small glyph geometry.
 3. Keep the stated world bound. If larger canvases are needed, raise geometry to Float64 at midpoint coordinates or introduce a sparse chunk-coordinate system (revisit only if users complain).
 
-Write a unit test that strokes a 1-unit-wide line near (1e6, 1e6) at 256× and asserts it stays 256 device px wide.
+Write a unit test that strokes a 1-unit-wide line near (1e6, 1e6) at 256× and asserts it stays 256 device px wide. ADR 0012 adds the deep-zoom equivalent at 16384× with origin-relative storage.
 
 ### 5.2 Tile model
 
 - Tile size: **512 world-aligned units = 512 device pixels at LOD 0**, i.e. 512×512 canvas per tile. (512 is a good Safari texture/canvas size; validate on device.)
 - Tiles align to world space: tile `(i, j, lod)` covers `[i·S, (i+1)·S) × [j·S, (j+1)·S)` where `S = 512 / 2^lod`.
-- **LOD** is derived from zoom: `lod = clamp(floor(log2(zoom × dpr)), 0, MAX_LOD)`; choose the level that makes one world unit map to 1–2 device pixels. With zoom up to 256× and dpr 2, that is `lod` up to 9. A cap (e.g. 1/64 world units per pixel = lod 6 at base 512) plus tile-local precision is enough.
-- **Tile key:** pack `(i, j, lod)` into a single 53-bit-safe key or string for the LRU map; use a struct/`Map<number, Tile>` with rolling-hash-free numeric keys (e.g. `lod × 2^40 + (i + 2^19) × 2^20 + (j + 2^19)` after clamping).
+- **LOD** is derived from zoom: `lod = clamp(floor(log2(zoom × dpr)), MIN_LOD, MAX_LOD)`; choose the level that makes one world unit map to 1–2 device pixels. ADR 0012: the pyramid runs from lod -6 (the 0.02× floor) to lod 15 (16384× at dpr 2), with tile-local precision and per-stroke origin-relative geometry.
+- **Tile key:** key by the `(i, j, lod)` struct in nested maps (`TileIndex`). ADR 0012: a packed safe-integer key cannot hold two deep-zoom indices plus the lod without aliasing.
 - **Composite rule:** for the current camera, compute the visible world rect; determine the ideal LOD; request ideal-LOD tiles. For every ideal tile not yet resident, composite the closest available ancestor/descendant from the cache, scaled (nearest ancestor is preferred; drawing a descendant requires compositing multiple child tiles — implement as a "fallback draw" path).
 - **Overscan:** composite a margin (10–20% of viewport or one tile ring) so panning reveals no blank edges before new tiles render.
 

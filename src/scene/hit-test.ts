@@ -17,7 +17,9 @@
  * Segmentation is done in world units on the stored `Float32Array` geometry, not
  * on the outline: the outline is what is painted, but the centreline plus the
  * width function is the cheaper equivalent for a distance test, and it is the
- * same data the outline derives from.
+ * same data the outline derives from. The geometry's positions are offsets from
+ * a per-stroke origin (ADR 0012), so the origin is added back once per stroke
+ * before any world-space distance is measured.
  */
 
 import { expandWorldRect, type WorldRect } from '../shared/geometry.ts';
@@ -158,11 +160,11 @@ function hitTestSegment(
   span: { readonly fromIndex: number; readonly toIndex: number },
 ): boolean {
   const { fromIndex, toIndex } = span;
-  const { xs, ys, pressure } = stroke.geometry;
-  const ax = xs[fromIndex] ?? 0;
-  const ay = ys[fromIndex] ?? 0;
-  const bx = xs[toIndex] ?? 0;
-  const by = ys[toIndex] ?? 0;
+  const { xs, ys, pressure, origin } = stroke.geometry;
+  const ax = (xs[fromIndex] ?? 0) + origin.xWorld;
+  const ay = (ys[fromIndex] ?? 0) + origin.yWorld;
+  const bx = (xs[toIndex] ?? 0) + origin.xWorld;
+  const by = (ys[toIndex] ?? 0) + origin.yWorld;
   const { distance, t } = projectOntoSegment(probe.xWorld, probe.yWorld, { ax, ay, bx, by });
   const halfWidth = interpolateHalfWidth(
     baseWidthWorld,

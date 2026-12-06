@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import fc from 'fast-check';
 import { buildContainer, parseContainer, type ContainerInput } from './container.ts';
@@ -39,7 +40,7 @@ function sampleDocument(): Uint8Array {
       bbox: { minXWorld: -4096, minYWorld: -4096, maxXWorld: 4096, maxYWorld: 4096 },
       styleId: 1,
       seed: index,
-      geometry: { xs, ys, pressure: null },
+      geometry: { origin: { xWorld: 0, yWorld: 0 }, xs, ys, pressure: null },
     });
   }
   const input: ContainerInput = {
@@ -109,6 +110,21 @@ describe('container fuzz — bit flips', () => {
     const mutated = original.slice();
     mutated[8] = (mutated[8] ?? 0) ^ 0xff;
     expect(() => openContainerIndex(mutated)).toThrow(/FILE_CORRUPT_HEADER/);
+  });
+});
+
+describe('container fuzz — v1 bytes', () => {
+  it('never escapes as an untyped error for a mutated v1 file', () => {
+    // ADR 0012 keeps v1 readable, so v1 bytes now take a second decoder path
+    // (origin synthesis, f32 bbox). It must meet the same contract as v2: a
+    // hostile mutation is a typed parse error or a clean parse, never a crash.
+    const original = readFileSync(new URL('./fixtures/v1-container.bin', import.meta.url));
+    for (let offset = 0; offset < original.byteLength; offset += 5) {
+      const mutated = original.slice();
+      mutated[offset] = (mutated[offset] ?? 0) ^ 0x5a;
+      const failure = parseError(() => parseContainer(mutated));
+      expect(failure === undefined || isTypedFailure(failure)).toBe(true);
+    }
   });
 });
 

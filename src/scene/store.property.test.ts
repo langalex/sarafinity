@@ -40,6 +40,7 @@ function strokeAt(id: string, bbox: WorldRect): PenStroke {
     styleId: 1,
     seed: 1,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([bbox.minXWorld]),
       ys: new Float32Array([bbox.minYWorld]),
       pressure: null,
