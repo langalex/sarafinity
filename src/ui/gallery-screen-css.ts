@@ -15,6 +15,7 @@ export const GALLERY_CSS = `
   padding: calc(20px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px))
     calc(32px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px));
   box-sizing: border-box;
+  touch-action: pan-x pan-y;
 }
 .gallery-header {
   display: flex;
@@ -41,7 +42,7 @@ export const GALLERY_CSS = `
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .gallery-screen button:focus-visible {
   outline: 3px solid #2F6FED;
@@ -121,7 +122,7 @@ export const GALLERY_CSS = `
   color: #1A1A1A;
   font: inherit;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .gallery-actions .gallery-open {
   flex: 1;
@@ -178,7 +179,7 @@ export const GALLERY_CSS = `
   color: #1A1A1A;
   font: inherit;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .gallery-confirm-actions .gallery-dialog-confirm {
   border-color: #9B1C1C;

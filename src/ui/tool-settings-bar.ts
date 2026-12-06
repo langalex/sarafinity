@@ -80,6 +80,7 @@ const BAR_CSS = `
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  touch-action: pan-x pan-y;
   z-index: 20;
   color: ${PALETTE_SWATCH_RING_HEX};
   font: 12px/1.4 system-ui, -apple-system, sans-serif;
@@ -127,7 +128,7 @@ const BAR_CSS = `
   color: ${PALETTE_SWATCH_RING_HEX};
   font: inherit;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 /* The glyph is drawn in the current colour so it follows the button's text
    colour, including the pressed state's brighter foreground. */

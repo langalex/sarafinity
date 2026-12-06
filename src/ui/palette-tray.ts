@@ -61,6 +61,9 @@ const TRAY_CSS = `
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   max-width: calc(100vw - 24px);
   overflow-x: auto;
+  /* Pinch over the tray must not zoom the page (the failure this rule fixes);
+     panning still works because the landscape rail scrolls vertically. */
+  touch-action: pan-x pan-y;
   z-index: 20;
 }
 /* Plan §7.6: "Bottom dock in portrait, left rail in landscape on iPad — both

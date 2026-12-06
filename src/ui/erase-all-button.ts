@@ -97,7 +97,7 @@ const BUTTON_CSS = `
   display: none;
   place-items: center;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   z-index: 20;
 }
 .erase-all-button:focus-visible {

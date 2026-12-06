@@ -82,6 +82,7 @@ const BAR_CSS = `
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   display: flex;
   gap: 8px;
+  touch-action: pan-x pan-y;
   z-index: 20;
 }
 .history-button {
@@ -96,7 +97,7 @@ const BAR_CSS = `
   display: grid;
   place-items: center;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .history-button:focus-visible {
   outline: 3px solid #ffffff;

@@ -79,6 +79,7 @@ const SHEET_CSS = `
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 18px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  touch-action: pan-x pan-y;
   z-index: 25;
   max-width: calc(100vw - 24px);
 }

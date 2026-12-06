@@ -2,8 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
     <title>Sarafinity</title>
+    <style>
+      /* Pinch-zoom must never crop the fixed-position chrome. `pan-x pan-y`
+         keeps single-finger scrolling in the gallery and the landscape tray
+         while dropping the pinch-zoom permission `manipulation` grants. The JS
+         guard in src/app/zoom-guard.ts covers Safari's gesture events too. */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: pan-x pan-y;
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>
