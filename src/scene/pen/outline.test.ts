@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vite-plus/test';
-import { buildOutline, widthAt } from './outline.ts';
+import { buildOutline, widthAt, widthFactorAt } from './outline.ts';
 
 describe('widthAt', () => {
   it('returns the base width when no pressure is supplied', () => {
@@ -108,6 +108,46 @@ describe('buildOutline', () => {
   it('handles a zero-length path with coincident points without NaN', () => {
     const outline = buildOutline({ points: [5, 5, 5, 5, 5, 5], widthWorld: 4 });
     expect(outline.every((value) => Number.isFinite(value))).toBe(true);
+  });
+});
+
+describe('widthFactorAt (a nib that is thin in one direction and thick across it)', () => {
+  // The shipped nib face: the up/right line (1, −1) in a y-down frame.
+  const NIB = {
+    nibCos: Math.SQRT1_2,
+    nibSin: -Math.SQRT1_2,
+  } as const;
+
+  it('narrows a stroke travelling along the thin axis (up/right) toward a hairline', () => {
+    // (1, −1) is up/right: exactly along the thin axis, so it projects nothing
+    // onto the broad face and renders at the nib's floor instead of vanishing.
+    expect(widthFactorAt(1, -1, NIB)).toBe(0.1);
+  });
+
+  it('draws a stroke across the thin axis (up/left) at its full base width', () => {
+    // (−1, −1) is up/left: the stroke's normal is the thin axis, so it shows the
+    // nib face at its widest.
+    expect(widthFactorAt(-1, -1, NIB)).toBe(1);
+  });
+
+  it('gives a vertical stroke the medium width between the thin and thick extremes', () => {
+    // A vertical travel's normal is the x axis, which meets the 45° thin axis at
+    // 45°, so the projection is √½ ≈ 0.71: strictly between the two extremes.
+    const factor = widthFactorAt(0, -1, NIB);
+    expect(factor, 'vertical is the medium line').toBeCloseTo(Math.SQRT1_2, 9);
+    expect(factor, 'vertical is above the thin line').toBeGreaterThan(widthFactorAt(1, -1, NIB));
+    expect(factor, 'vertical is below the thick line').toBeLessThan(widthFactorAt(-1, -1, NIB));
+  });
+
+  it('is symmetric under reversal: a line drawn either way has one width', () => {
+    expect(widthFactorAt(-1, -1, NIB)).toBeCloseTo(widthFactorAt(1, 1, NIB), 12);
+  });
+
+  it('rounds a flat nib so the outline width is always positive', () => {
+    const flat = { nibCos: 1, nibSin: 0 } as const;
+    // A stroke straight along the nib's thin axis projects zero on the face; the
+    // floor keeps it a hairline rather than a zero-width (invisible) outline.
+    expect(widthFactorAt(1, 0, flat)).toBeGreaterThan(0);
   });
 });
 

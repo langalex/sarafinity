@@ -29,7 +29,10 @@
  * - **A live preview** in the tool's colour, with the exact value in
  *   `aria-valuetext` and a tooltip, so hiding the number hides nothing from
  *   assistive tech or a hover.
- * - **Presets as pressed buttons**, mirroring the tray's swatch pattern.
+ * - **Presets as pressed buttons**, mirroring the tray's swatch pattern. Each
+ *   shows a glyph of its mark rather than its name; the name is the accessible
+ *   name, so the four presets stay distinguishable to assistive tech, voice, and
+ *   tests (`tool-preset-icon.ts`).
  * - **Writes flow through the settings store**, which clamps and persists; this
  *   file holds no state of its own and never touches the scene.
  *
@@ -46,6 +49,7 @@ import {
 } from '../tool-settings/index.ts';
 import { PEN_PRESETS } from '../scene/index.ts';
 import { previewSpec } from './tool-size-preview.ts';
+import { mountPresetIcon } from './tool-preset-icon.ts';
 
 export interface ToolSettingsBarOptions {
   /** Where to mount; the bar positions itself over the canvas. */
@@ -114,7 +118,9 @@ const BAR_CSS = `
 .tool-settings-preset {
   min-width: 48px;
   min-height: 48px;
-  padding: 0 8px;
+  padding: 0;
+  display: grid;
+  place-items: center;
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 10px;
   background: transparent;
@@ -122,6 +128,11 @@ const BAR_CSS = `
   font: inherit;
   cursor: pointer;
   touch-action: manipulation;
+}
+/* The glyph is drawn in the current colour so it follows the button's text
+   colour, including the pressed state's brighter foreground. */
+.tool-settings-preset svg {
+  display: block;
 }
 .tool-settings-preset[aria-pressed='true'] {
   background: rgba(255, 255, 255, 0.2);
@@ -204,17 +215,26 @@ function createSizeField(settings: ToolSettingsStore): PreviewField {
   });
 }
 
-/** Builds the preset buttons, keyed by preset id. */
+/**
+ * Builds the preset buttons, keyed by preset id.
+ *
+ * Each button shows a glyph rather than its name (see `tool-preset-icon.ts`). The
+ * name survives as the accessible name and the tooltip, so the button is not a
+ * nameless picture to a screen reader, a voice user, or a test — and the selection
+ * is still `aria-pressed`, never the glyph alone. The button is decorative inside
+ * and a 48 pt target outside, per plan §7.6 and AGENTS.md §15.
+ */
 function createPresets(settings: ToolSettingsStore): ReadonlyMap<string, HTMLButtonElement> {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const preset of PEN_PRESETS) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'tool-settings-preset';
-    button.textContent = preset.name;
     button.title = preset.description;
+    button.setAttribute('aria-label', preset.name);
     button.setAttribute('aria-pressed', 'false');
     button.setAttribute('data-preset', preset.id);
+    mountPresetIcon(document, button, preset.id);
     button.addEventListener('click', () => {
       settings.setPreset(settings.activeTool(), preset.id);
     });

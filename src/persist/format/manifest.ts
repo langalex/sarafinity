@@ -168,6 +168,8 @@ function presetTag(preset: StyleSpec['preset']): number {
       return 1;
     case 'marker':
       return 2;
+    case 'nib':
+      return 3;
     default: {
       const never: never = preset;
       throw new RangeError(`manifest: unknown preset ${String(never)}`);
@@ -185,6 +187,9 @@ function presetFromTag(tag: number): StyleSpec['preset'] {
   }
   if (tag === 2) {
     return 'marker';
+  }
+  if (tag === 3) {
+    return 'nib';
   }
   throw new FileParseError('FILE_BAD_FIELD', `unknown preset tag ${String(tag)}`);
 }

@@ -42,13 +42,25 @@ function stroke(id: string, x: number): SceneObject {
   };
 }
 
-describe('format version 2', () => {
+describe('format version 3', () => {
   it('writes the current version into the header and footer', () => {
     const bytes = buildContainer({ documentId: 'd', styles: STYLES, objects: [] });
-    expect(FORMAT_VERSION).toBe(2);
-    expect(new DataView(bytes.buffer).getUint16(4, true)).toBe(2);
+    expect(FORMAT_VERSION).toBe(3);
+    expect(new DataView(bytes.buffer).getUint16(4, true)).toBe(3);
     const parsed = parseContainer(bytes);
-    expect(parsed.header.version).toBe(2);
+    expect(parsed.header.version).toBe(3);
+  });
+
+  it('round-trips the nib preset tag, so a calligraphic stroke keeps its width law', () => {
+    const style = STYLES[0];
+    if (style === undefined) {
+      throw new Error('expected a base style');
+    }
+    const nibStyle = { ...style, preset: 'nib' as const };
+    const parsed = parseContainer(
+      buildContainer({ documentId: 'd', styles: [style, nibStyle], objects: [] }),
+    );
+    expect(parsed.styles.map((style) => style.preset)).toEqual(['ink', 'nib']);
   });
 
   it('round-trips the per-stroke origin, including a negative one', () => {

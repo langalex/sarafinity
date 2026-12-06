@@ -58,8 +58,10 @@ active tool, and `1`–`9`/`0` do the same from the keyboard. The chip above the
 tray shows the active colour and opens a shade sheet of five tints and five
 shades of that hue, with a recents row that appears once a shade has been used
 (M2-12). Blacks and greys live in the palette rather than the sheet. A settings bar at bottom-left carries the size slider — shown as a
-circle drawn at exactly the tool's width, colour, and opacity — and the pen
-presets for whichever tool is active, and persists per tool (M2-14). There is no
+circle drawn at exactly the tool's width, colour, and opacity — and the four pen
+presets (ink, pencil, marker, and the calligraphic nib, ADR 0019) for whichever
+tool is active, as **icon buttons** whose accessible names stay the preset names.
+It persists per tool (M2-14). There is no
 opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
 are hidden until a triple-tap reveals both (ADR 0014). The **Images** button
 top-right opens the gallery: previews with creation and last-access dates, sorted
@@ -379,9 +381,10 @@ The pieces and their responsibilities:
 | `palette-tray.ts` | the fixed palette (M2-11) as a `role="toolbar"` of named buttons, with `1`–`9`/`0` shortcuts; a bottom dock in portrait, a left rail in landscape, with `aria-orientation` following the layout |
 | `current-colour-chip.ts` | the always-visible active-colour button; shows the ink, opens the sheet (M2-11, M2-12) |
 | `shade-sheet.ts` | the sheet's open/close lifecycle: `role="dialog"`, Escape, outside-tap, focus return |
-| `shade-sheet-content.ts` | builds the tint/shade and recents groups; a tap writes colour, records a recent, closes |
-| `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
+| `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
+| `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus icon preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
 | `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
+| `tool-preset-icon.ts` | the per-preset SVG glyphs (ink, pencil, marker, nib) as testable markup; the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
@@ -525,7 +528,8 @@ and nothing in the scene reaches toward rendering, UI, or persistence.
 | `index/spatial-index.ts` | the rbush wrapper and its validation |
 | `pen/spline.ts` | centripetal Catmull–Rom, single- and multi-channel |
 | `pen/resample.ts` | uniform arc-length resampling |
-| `pen/outline.ts` | variable-width closed outline polygon |
+| `pen/outline.ts` | variable-width closed outline polygon; pressure, taper, and the calligraphic nib (`widthFactorAt`) as the width laws |
+| `presets.ts` | the pen presets (ink, pencil, marker, nib) as data: opacity, blend, pressure floor, and the nib face |
 | `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke` |
 | `hit-test.ts` | exact probe-vs-ink distance test, plus the query rect that feeds it |
 
@@ -566,6 +570,15 @@ Load-bearing rules:
 - **The stroke bbox comes from the outline**, so it covers the ink rather than
   the centreline, and it is derived from the float32-rounded geometry so the
   stored points cannot fall outside the stored bbox.
+- **A preset can change geometry, and the bbox and the rasterizer must agree.**
+  The nib preset makes width depend on the direction of travel
+  (`widthFactorAt`: the stroke's normal projected onto the nib face, floored at a
+  hairline). Because the outline is rebuilt from the stored centreline at raster
+  time, `pen/stroke.ts` (bbox) and `render/stroke-path.ts` (tile fill) both pass
+  the preset's `pressureFloor` **and** `nib`, or a calligraphic stroke would be
+  measured at one width and painted at another, clipping at a tile seam. The
+  nib's width is a pure function of the stored points, so the committed stroke
+  rasterizes identically at every LOD, after a reload, and on print.
 - **Hit testing is a second pass, not a bbox test.** A diagonal stroke's bbox
   holds a large empty triangle, so erasing on a bbox hit would delete ink the
   user never touched. `hitTestStroke` measures the distance from the probe to the

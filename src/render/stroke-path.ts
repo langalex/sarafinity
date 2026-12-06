@@ -111,10 +111,16 @@ export function outlineInSpace(
   for (let index = 0; index < xs.length; index += 1) {
     points.push(xs[index] ?? 0, ys[index] ?? 0);
   }
+  const spec = penPreset(style.preset);
   const outline = buildOutline({
     points,
     widthWorld: style.widthWorld,
-    pressureFloor: penPreset(style.preset).pressureFloor,
+    pressureFloor: spec.pressureFloor,
+    // The nib is geometry, not paint: every surface that paints a stroke must
+    // rebuild the same direction-varying outline the commit-time bbox was
+    // measured from, or a calligraphic stroke comes back as a round-nib band
+    // (ADR 0019).
+    ...(spec.nib === undefined ? {} : { nib: spec.nib }),
     ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
   });
   if (outline.length === 0) {
@@ -128,4 +134,41 @@ export function outlineInSpace(
     local.push((outline[index] ?? 0) + shiftX, (outline[index + 1] ?? 0) + shiftY);
   }
   return local;
+}
+
+/**
+ * Assembles the outline arguments from a stroke and its style's preset.
+ *
+ * Split from {@link outlineInTileSpace} for the AGENTS.md §6 complexity budget.
+ * This is the rebuild side of the contract in `pen/stroke.ts`: the commit-time
+ * bbox was measured from an outline built with the **same preset fields**, so a
+ * tile that dropped any of them (the pressure floor, or the nib's direction law)
+ * would paint outside the bbox the spatial index holds — a clipped edge at a tile
+ * seam — and a calligraphic stroke would come back as a round-nib band (M2-10).
+ *
+ * @param stroke - The stroke to outline.
+ * @param widthWorld - The style's base width.
+ * @param preset - The style's preset, if it has one.
+ * @returns Arguments for `buildOutline`.
+ */
+function outlineOptionsFor(
+  stroke: PenStroke,
+  widthWorld: number,
+  preset: PenPresetId | undefined,
+): OutlineOptions {
+  const { xs, ys, pressure } = stroke.geometry;
+  const points: number[] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    points.push(xs[index] ?? 0, ys[index] ?? 0);
+  }
+  const spec = preset === undefined ? undefined : penPreset(preset);
+  return {
+    points,
+    widthWorld,
+    ...(spec === undefined ? {} : { pressureFloor: spec.pressureFloor }),
+    // The nib is geometry, not paint: a tile must rebuild the same
+    // direction-varying outline the commit-time bbox was measured from.
+    ...(spec === undefined || spec.nib === undefined ? {} : { nib: spec.nib }),
+    ...(pressure === null ? {} : { pressures: Array.from(pressure) }),
+  };
 }

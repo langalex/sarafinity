@@ -1,6 +1,6 @@
 # `.srfn` file format (v2)
 
-**Status: normative for format version 2.** This document and the codec in
+**Status: normative for format version 3.** This document and the codec in
 `src/persist/format/` must agree; if they do not, the doc is wrong (AGENTS.md
 §9.1). The codec is the source of truth for exact offsets; this file states the
 layout, the invariants, and the compatibility rules.
@@ -56,7 +56,7 @@ append.
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 4 | magic | ASCII `SRFN` |
-| 4 | 2 | version | u16; this build writes `2` and reads `1`–`2` |
+| 4 | 2 | version | u16; this build writes `3` and reads `1`–`3` |
 | 6 | 2 | flags | u16; `0` in v1 and v2, reserved |
 | 8 | 4 | chunkSpanWorld | u32; storage bucket grid edge, default 4096 |
 | 12 | 8 | footerOffset | u64; offset of the footer |
@@ -104,8 +104,11 @@ checksum fails is `FILE_CORRUPT_INDEX`.
 
 Style row: `u8` colour length + colour UTF-8 (`^#[0-9a-fA-F]{6}$`), `f32`
 opacity ∈ [0, 1], `f32` width > 0, `u8` blend (`0` source-over, `1` multiply),
-`u8` preset (`0` ink, `1` pencil, `2` marker). Styles are dense: style id `i` is
-the `i`-th row, one-based.
+`u8` preset (`0` ink, `1` pencil, `2` marker, `3` nib). Styles are dense: style id
+`i` is the `i`-th row, one-based. Tag `3` (the calligraphic nib pen, ADR 0018) was
+added in format version 3: a nib row needs no new field — the stroke's outline is
+stored as geometry and the row already names its preset — but an older reader
+would reject the unknown tag as `FILE_BAD_FIELD`, so the version moved with it.
 
 ## Summary table (first chunk of the index region)
 
@@ -238,9 +241,10 @@ append. A record whose *frame* is intact but whose payload is not a valid op
 - **Unknown chunk kinds are skipped**, so a minor addition (a new optional
   section) does not stop an older reader.
 - **Unknown fields** cannot appear inside a known chunk without a version bump.
-- This build writes v2 and reads v1–v2. The compatibility matrix is one line per
-  version, and every older version has a migration test against a checked-in
-  fixture (`src/persist/format/fixtures/`).
+- This build writes v3 and reads v1–v3. v2 and v3 share the record layout (the
+  origin field is present in both); v3 only adds the manifestation of preset tag
+  `3`. The compatibility matrix is one line per version, and every older version
+  has a migration test against a checked-in fixture (`src/persist/format/fixtures/`).
 
 ## Failure codes
 
