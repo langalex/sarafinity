@@ -10,7 +10,7 @@
  * ink/pencil/marker, Phosphor for the calligraphic nib — Lucide has no nib glyph).
  * The path data below is a faithful transcription; `tool-preset-icon.test.ts`
  * pins each preset's path count so a dropped `<path>` fails the suite, and the
- * vendored `.svg` files are the source of truth for a review. ADR 0019 records
+ * vendored `.svg` files are the source of truth for a review. ADR 0020 records
  * why this is vendoring rather than a package dependency.
  *
  * The rules that keep the buttons accessible (AGENTS.md §15, plan §7.6):

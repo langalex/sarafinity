@@ -1,6 +1,6 @@
-# 0018 — A calligraphic nib preset, and icon buttons for the presets
+# 0019 — A calligraphic nib preset, and icon buttons for the presets
 
-- Status: accepted
+- Status: accepted; the width law's sampling is refined by ADR 0021, and the live preview draws this outline via ADR 0023
 - Date: 2026-12-06
 - Milestone: M2
 
@@ -54,7 +54,7 @@ layout).
 
 **Preset buttons show a glyph, not a word.** `ui/tool-preset-icon.ts` holds one
 vendored glyph per preset (Lucide for ink/pencil/marker, Phosphor for the nib —
-ADR 0019; sources and licences in `ui/icons/`), built as real SVG-namespace
+ADR 0020; sources and licences in `ui/icons/`), built as real SVG-namespace
 elements with `createElementNS` (a markup table shadows it for the no-DOM unit
 tests). The button keeps the preset's **name** as its `aria-label` and `title`;
 the SVG is `aria-hidden` with no `<title>`; selection stays `aria-pressed`; the

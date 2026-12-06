@@ -105,7 +105,7 @@ checksum fails is `FILE_CORRUPT_INDEX`.
 Style row: `u8` colour length + colour UTF-8 (`^#[0-9a-fA-F]{6}$`), `f32`
 opacity ∈ [0, 1], `f32` width > 0, `u8` blend (`0` source-over, `1` multiply),
 `u8` preset (`0` ink, `1` pencil, `2` marker, `3` nib). Styles are dense: style id
-`i` is the `i`-th row, one-based. Tag `3` (the calligraphic nib pen, ADR 0018) was
+`i` is the `i`-th row, one-based. Tag `3` (the calligraphic nib pen, ADR 0019) was
 added in format version 3: a nib row needs no new field — the stroke's outline is
 stored as geometry and the row already names its preset — but an older reader
 would reject the unknown tag as `FILE_BAD_FIELD`, so the version moved with it.

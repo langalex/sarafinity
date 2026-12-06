@@ -3,7 +3,7 @@
 The pen-preset buttons (M2-14) use four third-party glyphs. They are **copied into
 this folder**, not installed as a package: four fixed marks do not justify a
 dependency, and a vendored file is reviewable, diffable, and offline by
-construction (AGENTS.md §12 "prefer small, focused packages"; ADR 0019).
+construction (AGENTS.md §12 "prefer small, focused packages"; ADR 0020).
 
 | File | Preset | Upstream | Version | Licence |
 |---|---|---|---|---|

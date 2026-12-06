@@ -1,4 +1,4 @@
-# 0019 — Vendor permissively licensed icon artwork for the preset buttons
+# 0020 — Vendor permissively licensed icon artwork for the preset buttons
 
 - Status: accepted
 - Date: 2026-12-06
@@ -6,7 +6,7 @@
 
 ## Context
 
-ADR 0018 put a glyph on each pen-preset button and shipped four hand-authored SVG
+ADR 0019 put a glyph on each pen-preset button and shipped four hand-authored SVG
 glyphs (`ui/tool-preset-icon.ts`). They were adequate but not professional icon
 work: straight-line paths on an arbitrary 24-unit grid, drawn to resemble a mark
 rather than by an icon designer. A maintainer asked for a real icon library.
@@ -45,7 +45,7 @@ Lucide covers three presets exactly and has no nib. Phosphor has a true `pen-nib
   grid and is scaled by `256/24` in a `<g>`. Paint channel is chosen per path
   (`stroke` for Lucide, `fill` for the nib), and the other channel is `none`.
 - The button keeps its accessible name, `aria-pressed` selection, and 48 pt target
-  exactly as ADR 0018 specified; only the artwork changed.
+  exactly as ADR 0019 specified; only the artwork changed.
 - Attribution travels with the code: `icons/README.md` and the two `LICENSE`
   files are not removable without dropping the icons.
 

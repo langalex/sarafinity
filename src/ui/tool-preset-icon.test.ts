@@ -4,7 +4,7 @@ import { ICON_PX, ICON_VIEW_BOX, hasPresetIcon, presetIconMarkup } from './tool-
 
 /**
  * The preset buttons show a glyph instead of a word (M2-14). The glyphs are
- * vendored third-party icons (`icons/`, ADR 0019), so these tests pin three
+ * vendored third-party icons (`icons/`, ADR 0020), so these tests pin three
  * things: the accessibility contract (decoration, named by the button), that the
  * vendored artwork is faithfully reproduced (no path was dropped in transcription),
  * and that both icon families — Lucide's stroked 24-grid and Phosphor's filled

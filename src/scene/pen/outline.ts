@@ -86,6 +86,22 @@ const FLOAT32_DIRECTION_NOISE = 2 ** -21;
  * quantised tail while keeping the per-vertex cost bounded on pathological input.
  */
 const MAX_LEG_LOOKAHEAD = 4;
+/**
+ * Half-width, in resampled vertices, of the window the nib's direction is
+ * averaged over (see {@link nibFactorAt}).
+ *
+ * The nib's width is a property of the *drawing direction*, and the centreline is
+ * resampled at about one vertex per device pixel. Measured chord by chord, a
+ * sub-pixel wobble in the input makes consecutive chords point along the nib's
+ * thin axis and across it in turn, so a straight calligraphic stroke paints as
+ * wide facets separated by hairline notches — which reads as a jittery, "janky"
+ * line even though every individual vertex is correct. Averaging the direction
+ * over a few pixels recovers the direction the hand was drawing in. Eight
+ * vertices either side covers about sixteen device pixels: short enough that a
+ * real turn re-orients the nib within a fraction of a CSS inch, long enough to
+ * swallow pointer jitter.
+ */
+const NIB_SMOOTH_STEPS = 8;
 
 /**
  * Width at a point, from base width and normalized pressure.
@@ -290,12 +306,23 @@ function widthAtVertex(ref: VertexRef): number {
 }
 
 /**
- * The nib multiplier at one vertex, from the leg leaving it.
+ * The nib multiplier at one vertex, from the curve's direction there.
  *
- * The **outgoing** leg is used so the stroke's end cap, whose whole orientation
- * comes from the last normal, is narrowed consistently with the segment it caps.
- * A degenerate outgoing leg falls back to the incoming one; with neither, the
- * width stays full rather than collapsing by a ratio read from rounding noise.
+ * The direction is the **sum of the unit chords over a window either side** of
+ * the vertex ({@link NIB_SMOOTH_STEPS}), not the outgoing chord alone. Projecting
+ * one resampled chord (about one device pixel long) means a sub-pixel wobble
+ * swings the factor between the hairline floor and full width from vertex to
+ * vertex, which paints a faceted, notched line. The window's sum is the average
+ * heading over a few pixels, so the width follows the direction the stroke is
+ * being drawn in. Chords are summed as unit vectors so a genuine turn still
+ * re-orients the nib over the window rather than only shortening it.
+ *
+ * The window is clamped at the ends rather than shrinking to one chord: the cap's
+ * orientation comes from the end normal, and a lone final chord — often the
+ * quantised pen lift — must not decide the width of the whole tip.
+ *
+ * A degenerate window (every chord below the noise floor) stays at full width
+ * rather than collapsing by a ratio read from rounding noise.
  *
  * @param points - The flat centreline.
  * @param pointCount - Number of vertices.
@@ -309,24 +336,27 @@ function nibFactorAt(
   index: number,
   nib: NibSpec,
 ): number {
-  for (const step of [1, -1] as const) {
-    if (step === 1 && index >= pointCount - 1) {
-      continue;
-    }
-    if (step === -1 && index < 1) {
-      continue;
-    }
-    const fromX = points[index * 2] ?? 0;
-    const fromY = points[index * 2 + 1] ?? 0;
-    const toX = points[(index + step) * 2] ?? 0;
-    const toY = points[(index + step) * 2 + 1] ?? 0;
+  let sumX = 0;
+  let sumY = 0;
+  const first = Math.max(0, index - NIB_SMOOTH_STEPS);
+  const last = Math.min(index + NIB_SMOOTH_STEPS, pointCount - 1);
+  for (let vertex = first; vertex < last; vertex += 1) {
+    const fromX = points[vertex * 2] ?? 0;
+    const fromY = points[vertex * 2 + 1] ?? 0;
+    const toX = points[(vertex + 1) * 2] ?? 0;
+    const toY = points[(vertex + 1) * 2 + 1] ?? 0;
     const dx = toX - fromX;
     const dy = toY - fromY;
-    if (Math.hypot(dx, dy) >= directionNoiseFloor(fromX, fromY, toX, toY)) {
-      return widthFactorAt(dx, dy, nib);
+    const length = Math.hypot(dx, dy);
+    if (length >= directionNoiseFloor(fromX, fromY, toX, toY)) {
+      sumX += dx / length;
+      sumY += dy / length;
     }
   }
-  return 1;
+  if (Math.hypot(sumX, sumY) < MIN_DIRECTION_LENGTH) {
+    return 1;
+  }
+  return widthFactorAt(sumX, sumY, nib);
 }
 
 /**

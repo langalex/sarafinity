@@ -384,8 +384,8 @@ The pieces and their responsibilities:
 | `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
 | `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus icon preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
 | `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
-| `tool-preset-icon.ts` | the per-preset glyphs — vendored Lucide/Phosphor artwork, normalised to 24×24 and one paint channel (ADR 0019) — as markup (for tests) and as real SVG-namespace elements (for the bar); the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
-| `icons/` | vendored third-party SVG icons with their upstream `LICENSE` files and a provenance README (ADR 0019); not generated, not edited by hand |
+| `tool-preset-icon.ts` | the per-preset glyphs — vendored Lucide/Phosphor artwork, normalised to 24×24 and one paint channel (ADR 0020) — as markup (for tests) and as real SVG-namespace elements (for the bar); the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
+| `icons/` | vendored third-party SVG icons with their upstream `LICENSE` files and a provenance README (ADR 0020); not generated, not edited by hand |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
@@ -580,6 +580,19 @@ Load-bearing rules:
   measured at one width and painted at another, clipping at a tile seam. The
   nib's width is a pure function of the stored points, so the committed stroke
   rasterizes identically at every LOD, after a reload, and on print.
+- **The nib measures a heading, not a chord.** `nibFactorAt` projects the **sum of
+  the unit chords over a window of ±8 resampled vertices** (about 16 device
+  pixels) onto the nib face, not the single outgoing chord. The centreline is
+  resampled to roughly one vertex per device pixel, so a sub-pixel wobble in the
+  input — a hand tremor, or the quantisation of a mouse event — swings one chord
+  along the nib's thin axis and the next across it. A per-chord law turns that
+  into a stroke whose width ripples by more than 2× from vertex to vertex: the
+  committed line looks jittery even though every vertex is individually correct.
+  Summing unit chords over the window recovers the direction the hand was drawing
+  in, while still letting a real turn re-orient the nib over that distance. The
+  window is clamped (not shrunk) at the stroke's ends so a quantised pen-lift
+  chord cannot decide the width of the cap. `src/scene/pen/nib-width.test.ts`
+  pins the ripple bound.
 - **Hit testing is a second pass, not a bbox test.** A diagonal stroke's bbox
   holds a large empty triangle, so erasing on a bbox hit would delete ink the
   user never touched. `hitTestStroke` measures the distance from the probe to the
