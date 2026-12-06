@@ -170,7 +170,11 @@ function drawOverlay(options: FrameBodyOptions): void {
     return;
   }
   if (drawing.isDrawing()) {
-    drawOverlayStroke(overlayCtx, state.camera, drawing.previewPoints(), drawing.activeStyle());
+    drawOverlayStroke(overlayCtx, state.camera, {
+      pointsWorld: drawing.previewPoints(),
+      style: drawing.activeStyle(),
+      pressures: drawing.previewPressures(),
+    });
   }
 }
 

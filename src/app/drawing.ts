@@ -88,6 +88,14 @@ export interface DrawingSession {
   invalidateWorld(rect: WorldRect): void;
   /** The in-progress stroke as flat world pairs, for the overlay. */
   previewPoints(): readonly number[];
+  /**
+   * The in-progress stroke's pressure channel, one value per preview point.
+   *
+   * `undefined` when the pointer reports no pressure. The overlay needs it to
+   * rebuild the preset's real width while drawing, so the preview matches the
+   * committed stroke (M2-5, M2-10).
+   */
+  previewPressures(): readonly number[] | undefined;
   /** The active style, for the overlay colour. */
   activeStyle(): StyleSpec;
   /** True while a stroke is being collected. */
@@ -457,6 +465,7 @@ type SceneView = Pick<
 type GestureView = Pick<
   DrawingSession,
   | 'previewPoints'
+  | 'previewPressures'
   | 'activeStyle'
   | 'isDrawing'
   | 'activeTool'
@@ -530,6 +539,7 @@ function assembleGestureView(pieces: SessionPieces): GestureView {
   };
   return {
     previewPoints: () => session.previewPoints(),
+    previewPressures: () => session.previewPressures(),
     activeStyle: () => session.activeStyle(),
     isDrawing: () => session.isDrawing(),
     activeTool: () => toolState.current,

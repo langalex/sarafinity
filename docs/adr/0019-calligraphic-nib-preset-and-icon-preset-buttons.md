@@ -1,6 +1,6 @@
 # 0019 — A calligraphic nib preset, and icon buttons for the presets
 
-- Status: accepted; the width law's sampling is refined by ADR 0021, and the live preview draws this outline via ADR 0023
+- Status: accepted; the width law's sampling is refined by ADR 0021, and the live preview draws this outline via ADR 0022
 - Date: 2026-12-06
 - Milestone: M2
 

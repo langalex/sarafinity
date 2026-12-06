@@ -210,3 +210,80 @@ async function inkCount(page: Page): Promise<number> {
     return count;
   });
 }
+
+test('the nib’s width varies with direction while drawing, not only after release', async ({
+  page,
+}) => {
+  // The report was that the stroke only showed its direction-dependent width once
+  // the pen was lifted, because the overlay previewed a constant-width line. The
+  // preview must be thin up/right and thick up/left *as it is drawn*.
+  const thin = await previewWidthAcross(page, 120, -120);
+  const thick = await previewWidthAcross(page, -120, -120);
+  expect(thin, `overlay reported no ink (${String(thin)})`).toBeGreaterThan(0);
+  expect(thick, `up/left preview ${String(thick)} vs up/right ${String(thin)}`).toBeGreaterThan(
+    thin * 1.3,
+  );
+});
+
+/**
+ * The width the overlay paints while a stroke is still in progress.
+ *
+ * Reads the **overlay** canvas without lifting the pen, so it measures the live
+ * preview and not the committed stroke: the scene canvas has no ink yet. Scans
+ * across the stroke's midpoint along its own normal and returns the inked span
+ * in CSS pixels.
+ *
+ * @param page - The page under test.
+ * @param dx - Stroke end relative to the canvas centre, in CSS pixels.
+ * @param dy - Stroke end relative to the canvas centre, in CSS pixels.
+ * @returns The inked span across the stroke, or `-1` when no overlay is found.
+ */
+async function previewWidthAcross(page: Page, dx: number, dy: number): Promise<number> {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Nib', exact: true }).click();
+  await page.getByRole('slider', { name: 'Size' }).fill('40');
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    return -1;
+  }
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + dx, cy + dy, { steps: 40 });
+  // Let the next frame paint the latest samples; do not lift the pen.
+  await page.waitForTimeout(120);
+  const span = await page.evaluate(
+    ({ mx, my, acrossX, acrossY }) => {
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-layer="overlay"]');
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (canvas === null || ctx === null || ctx === undefined) {
+        return -1;
+      }
+      const dpr = canvas.width / window.innerWidth;
+      let spanPx = 0;
+      for (let s = -80; s <= 80; s += 0.25) {
+        const x = Math.round((mx + acrossX * s) * dpr);
+        const y = Math.round((my + acrossY * s) * dpr);
+        if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) {
+          continue;
+        }
+        const px = ctx.getImageData(x, y, 1, 1).data;
+        if ((px[3] ?? 0) > 40) {
+          spanPx += 0.25;
+        }
+      }
+      return spanPx;
+    },
+    {
+      mx: cx + dx / 2,
+      my: cy + dy / 2,
+      // Unit normal to the stroke: the direction its width is measured along.
+      acrossX: -dy / Math.hypot(dx, dy),
+      acrossY: dx / Math.hypot(dx, dy),
+    },
+  );
+  await page.mouse.up();
+  return span;
+}

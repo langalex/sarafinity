@@ -11,29 +11,40 @@
  * transform applies, and that it is the CSS-pixel projection with no `dpr`
  * baked in) is testable in `node`.
  *
- * The stroke is drawn as a **crisp vector line**, not as the committed
- * outline: the outline's smoothing and pressure taper are the committed
- * stroke's appearance, and previewing something slightly different than what
- * will be committed is more jarring than previewing something simpler. The
- * preview is a faithful path with the style's width and colour.
+ * The preview is a **filled outline built by the same function the tile
+ * rasterizer uses** (`buildOutline`), not a constant-width `stroke()`. A single
+ * `lineWidth` has no pressure taper and no direction law, so a nib stroke
+ * previewed as a full-width bar and then committed as a hairline on pen-up, and
+ * a pressure stroke visibly changed width the moment the pen lifted. The ink you
+ * see while drawing is now the ink you get; `outline-stroke.ts` owns the canvas
+ * side so this file stays the projection rule.
  */
 
 import type { CameraState } from '../camera/index.ts';
 import type { StyleSpec } from '../scene/index.ts';
+import { outlineForPreview } from './outline-stroke.ts';
 
 /** The overlay surface `drawOverlayStroke` drives. */
 export interface OverlayContext {
-  strokeStyle: string | CanvasGradient | CanvasPattern;
-  lineWidth: number;
-  lineCap: CanvasLineCap;
-  lineJoin: CanvasLineJoin;
+  fillStyle: string | CanvasGradient | CanvasPattern;
   globalAlpha: number;
   setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
   clearRect(x: number, y: number, width: number, height: number): void;
   beginPath(): void;
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
-  stroke(): void;
+  closePath(): void;
+  fill(fillRule?: CanvasFillRule): void;
+}
+
+/** What the overlay needs to draw the stroke in progress (AGENTS.md §6: ≤ 4 parameters). */
+export interface OverlayStrokeOptions {
+  /** The tool's live samples as flat world pairs. */
+  readonly pointsWorld: readonly number[];
+  /** The active style, for colour, width, and preset. */
+  readonly style: StyleSpec;
+  /** The tool's live pressure channel, one value per point. Omit for none. */
+  readonly pressures?: readonly number[] | undefined;
 }
 
 /**
@@ -45,15 +56,14 @@ export interface OverlayContext {
  *
  * @param ctx - The overlay 2D context, sized for the viewport.
  * @param camera - The current camera, which supplies the CSS-pixel transform.
- * @param pointsWorld - The tool's live samples as flat world pairs.
- * @param style - The active tool's style, for colour and width.
+ * @param options - The live samples, the active style, and the pressure channel.
  */
 export function drawOverlayStroke(
   ctx: OverlayContext,
   camera: CameraState,
-  pointsWorld: readonly number[],
-  style: StyleSpec,
+  options: OverlayStrokeOptions,
 ): void {
+  const { pointsWorld, style, pressures } = options;
   // The overlay is a fresh surface every frame: clear in CSS pixels after
   // installing the device-pixel transform, so the clear covers the whole canvas.
   ctx.setTransform(camera.dpr, 0, 0, camera.dpr, 0, 0);
@@ -63,31 +73,9 @@ export function drawOverlayStroke(
     // is undecided, so the preview shows nothing rather than a guess.
     return;
   }
-  ctx.strokeStyle = style.colorHex;
+  ctx.fillStyle = style.colorHex;
   ctx.globalAlpha = style.opacity;
-  // Width in CSS pixels: the world width scaled by zoom. `dpr` is already in
-  // the transform, so this stays a CSS-pixel value like the path.
-  ctx.lineWidth = Math.max(1, style.widthWorld * camera.zoom);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  // Project straight into `moveTo`/`lineTo` rather than building an intermediate
-  // array. This runs every frame of a stroke, and the plan's invariant 6 forbids
-  // an allocation per frame in a hot loop; the projection is four arithmetic
-  // operations, cheaper to inline than to materialise.
-  const halfWidth = camera.viewportWidthPx / 2;
-  const halfHeight = camera.viewportHeightPx / 2;
-  ctx.beginPath();
-  ctx.moveTo(
-    ((pointsWorld[0] ?? 0) - camera.centerWorldX) * camera.zoom + halfWidth,
-    ((pointsWorld[1] ?? 0) - camera.centerWorldY) * camera.zoom + halfHeight,
-  );
-  for (let index = 2; index < pointsWorld.length; index += 2) {
-    ctx.lineTo(
-      ((pointsWorld[index] ?? 0) - camera.centerWorldX) * camera.zoom + halfWidth,
-      ((pointsWorld[index + 1] ?? 0) - camera.centerWorldY) * camera.zoom + halfHeight,
-    );
-  }
-  ctx.stroke();
+  outlineForPreview(ctx, camera, { pointsWorld, style, pressures });
   ctx.globalAlpha = 1;
 }
 

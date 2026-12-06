@@ -115,6 +115,24 @@ describe('PenTool overlay preview', () => {
     expect(tool.previewPoints()).toEqual([1, 2, 3, 4]);
   });
 
+  it('exposes one pressure value per preview point when the pointer reports pressure', () => {
+    // The overlay rebuilds the preset's geometry from the preview, so pressure
+    // must be available per point and stay index-aligned with the pairs.
+    const tool = createTool();
+    tool.begin(sample(0, 0, 0.5));
+    tool.update([sample(1, 0, 0.25), sample(2, 0, 0.75)]);
+    expect(tool.previewPoints()).toHaveLength(6);
+    expect(tool.previewPressures()).toEqual([0.5, 0.25, 0.75]);
+  });
+
+  it('reports no pressure channel for a pointer that never reports pressure', () => {
+    // A mouse stroke must preview at full width, not at a guessed value.
+    const tool = createTool();
+    tool.begin(sample(0, 0));
+    tool.update([sample(1, 0)]);
+    expect(tool.previewPressures()).toBeUndefined();
+  });
+
   it('includes the final sample so the overlay reaches the pen lift', () => {
     const tool = createTool();
     tool.begin(sample(0, 0));

@@ -246,6 +246,18 @@ export class ToolSession {
   }
 
   /**
+   * The in-progress stroke's pressure channel, one value per preview point.
+   *
+   * Forwarded from the pen tool so the overlay can rebuild the preset's real
+   * width while drawing; `undefined` for a pointer that reports no pressure.
+   *
+   * @returns One value per preview point, or `undefined`.
+   */
+  previewPressures(): readonly number[] | undefined {
+    return this.tool.previewPressures();
+  }
+
+  /**
    * The active style, for the overlay preview.
    *
    * Resolves through the caller's style callback first, because the overlay

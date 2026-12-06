@@ -178,7 +178,8 @@ path while the ops stay individually testable.
 | `tile-draw-plan.ts` | pure paint list: z-order, style batching, missing-style report |
 | `scene-rasterizer.ts` | the `Path2D` adapter that fills a draw plan into a tile |
 | `thumbnail.ts` | fit a whole drawing onto a gallery preview and paint it |
-| `overlay-stroke.ts` | the in-progress stroke on the overlay canvas |
+| `overlay-stroke.ts` | the in-progress stroke on the overlay canvas, as the committed outline |
+| `outline-stroke.ts` | builds the preview outline through the rasterizer's own assembly and fills it |
 | `overlay-cursor.ts` | the eraser's radius ring, sized by its true world radius |
 
 Load-bearing rules:
@@ -227,8 +228,17 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
   self-intersection (§7.1): a stroke crossing itself fills its crossings rather
   than punching holes.
 - **The overlay is CSS pixels with `dpr` applied once** by `setTransform`, the same
-  rule as the compositor. The preview is a simple vector polyline, not the
-  committed outline: it is redrawn every frame and must stay cheap.
+  rule as the compositor.
+- **The preview is the committed outline, not a polyline.** `overlay-stroke.ts`
+  draws through `outlineForPreview` (`render/outline-stroke.ts`), which builds the
+  same outline the tile rasterizer does — via the shared `outlineOptionsFor`, so
+  the pressure floor, the nib's direction law, and the origin-relative coordinate
+  frame (ADR 0012) are identical — and fills it with the nonzero rule. It is
+  redrawn every frame and is *not* resampled or smoothed (that would lag the
+  pointer), but the width laws run, so the ink under the pen is the ink that
+  commits. A constant-width `stroke()` cannot express a pressure taper or a
+  direction-dependent nib, and previewing one made a nib stroke look like a
+  full-width bar that snapped to a hairline at pen-up (ADR 0022).
 - **The eraser's reach is its own size setting.** The probe radius is the eraser
   tool's `widthPx` read as an on-screen diameter and divided by the live zoom
   (`app/eraser-radius.ts`), so the ring under the finger is the same physical
