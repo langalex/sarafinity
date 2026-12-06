@@ -16,7 +16,9 @@
     "lint": "vp lint",
     "format": "vp fmt",
     "typecheck": "vp check --no-fmt --no-lint && tsrs --noEmit -p spikes/tsconfig.json",
-    "check": "vp check && tsrs --noEmit -p spikes/tsconfig.json"
+    "check": "vp check && tsrs --noEmit -p spikes/tsconfig.json",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "rbush": "4.0.1"

@@ -6,6 +6,7 @@
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "onCreateCommand": "bash .devcontainer/setup-paseo.sh && bash .devcontainer/setup-opencode.sh && bash .devcontainer/setup-playwright.sh",
+  "postCreateCommand": "npm run hooks:install",
   "postStartCommand": "bash .devcontainer/start-paseo.sh",
   "runArgs": ["--publish", "127.0.0.1:6768:6767", "--publish", "127.0.0.1:5175:5175"],
   "remoteUser": "node",
