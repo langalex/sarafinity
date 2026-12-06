@@ -2,11 +2,14 @@
  * The shade sheet behind the current-colour chip (plan §7.6, M2-12).
  *
  * Plan §7.6's progressive-disclosure step 2 is: tapping the current-colour chip
- * opens "5 tints and 5 shades of the current hue, plus a grayscale row. Still one
- * tap to choose; swipe or tap outside to dismiss." That is the whole feature —
- * range without exposing a colour picker, so a child never meets a modal.
+ * opens "5 tints and 5 shades of the current hue. Still one tap to choose; swipe
+ * or tap outside to dismiss." That is the whole feature — range without exposing
+ * a colour picker, so a child never meets a modal.
  *
- * This module is the *data* for that sheet. Three rules it encodes:
+ * The sheet offers no grayscale row: blacks and greys are already in the palette,
+ * so repeating them here would be a second home for the same swatches.
+ *
+ * This module is the *data* for that sheet. Two rules it encodes:
  *
  * - **Derived, not curated.** The sheet is computed from whatever colour is
  *   active, so it works for a palette colour, a previous shade, or a colour
@@ -24,20 +27,8 @@
 /** Tints and shades per sheet side, from plan §7.6 ("5 tints + 5 shades"). */
 export const SHADE_COUNT_PER_SIDE = 5;
 
-/** The grayscale row: a full ramp from near-black to near-white. */
-export const GRAYSCALE_ROW: readonly string[] = [
-  '#1A1A1A',
-  '#3D3D3D',
-  '#5C5C5C',
-  '#7A7A7A',
-  '#9A9A9A',
-  '#B8B8B8',
-  '#D4D4D4',
-  '#F0F0F0',
-];
-
 /** What a sheet entry is for, so the component can group and label it. */
-export type ShadeRole = 'tint' | 'shade' | 'gray';
+export type ShadeRole = 'tint' | 'shade';
 
 /** One swatch on the shade sheet. */
 export interface ShadeSheetEntry {
@@ -139,7 +130,7 @@ export function mixWithBlack(hex: string, t: number): string {
  *
  * @param baseHex - The active tool's current colour, `#rrggbb`.
  * @param baseName - Optional human name for the base hue, e.g. `"Ocean"`.
- * @returns The tints, then the shades, then the grayscale row.
+ * @returns The tints, then the shades.
  * @throws RangeError when `baseHex` is not a six-digit hex colour.
  */
 export function buildShadeSheet(baseHex: string, baseName?: string): readonly ShadeSheetEntry[] {
@@ -164,13 +155,5 @@ export function buildShadeSheet(baseHex: string, baseName?: string): readonly Sh
       role: 'shade',
     });
   }
-  GRAYSCALE_ROW.forEach((hex, index) => {
-    entries.push({
-      id: `gray-${String(index + 1)}`,
-      name: `grey ${String(index + 1)}`,
-      hex,
-      role: 'gray',
-    });
-  });
   return entries;
 }

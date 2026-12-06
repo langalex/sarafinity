@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  GRAYSCALE_ROW,
-  SHADE_COUNT_PER_SIDE,
-  buildShadeSheet,
-  mixWithBlack,
-  mixWithWhite,
-} from './shades.ts';
+import { SHADE_COUNT_PER_SIDE, buildShadeSheet, mixWithBlack, mixWithWhite } from './shades.ts';
 
 /** Relative luminance of `#rrggbb`, for the print-safety spot checks below. */
 function luminance(hex: string): number {
@@ -74,13 +68,14 @@ describe('mixing toward white and black', () => {
 describe('the shade sheet', () => {
   const sheet = buildShadeSheet('#2B6CB0');
 
-  it('has five tints, five shades, and a full grayscale row', () => {
+  it('has five tints and five shades, and no grayscale row', () => {
+    // Blacks and greys already live in the palette, so the sheet offers only
+    // hues derived from the active colour.
     const tints = sheet.filter((entry) => entry.role === 'tint');
     const shades = sheet.filter((entry) => entry.role === 'shade');
-    const greys = sheet.filter((entry) => entry.role === 'gray');
     expect(tints).toHaveLength(5);
     expect(shades).toHaveLength(5);
-    expect(greys).toHaveLength(GRAYSCALE_ROW.length);
+    expect(sheet).toHaveLength(10);
   });
 
   it('orders tints lightest first so the sheet reads top-down from light to dark', () => {

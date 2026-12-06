@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { PEN_PRESETS, penPreset, type PenPresetId } from '../scene/index.ts';
-import { GRAYSCALE_ROW, buildShadeSheet } from './shades.ts';
+import { buildShadeSheet } from './shades.ts';
 import { findPaletteEntry } from './palette.ts';
 import { PALETTE } from './palette.ts';
 import { isPrintSafeHex, printGamutDeltaE } from './print-gamut.ts';
@@ -78,11 +78,6 @@ describe('the print-safe gamut check', () => {
       }
     }
     expect(rejected, `shade entries outside the gamut: ${rejected.join(', ')}`).toEqual([]);
-  });
-
-  it('accepts the grayscale row', () => {
-    const rejected = GRAYSCALE_ROW.filter((hex) => !isPrintSafeHex(hex));
-    expect(rejected, `greys outside the gamut: ${rejected.join(', ')}`).toEqual([]);
   });
 
   it('accepts the default ink, which every fresh install draws with', () => {

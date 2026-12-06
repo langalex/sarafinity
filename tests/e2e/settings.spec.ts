@@ -89,11 +89,12 @@ test('the current-colour chip opens a shade sheet for the active colour', async 
 
   const sheet = page.getByRole('dialog', { name: /^Shades/ });
   await expect(sheet).toBeVisible();
-  // Five tints, five shades, and the grayscale row. A tint/shade swatch's
-  // accessible name is "<base name>, tint 1" and so on.
+  // Five tints and five shades. A tint/shade swatch's accessible name is
+  // "<base name>, tint 1" and so on. There is no grayscale row: blacks and
+  // greys are already in the palette.
   await expect(sheet.getByRole('button', { name: /tint/ })).toHaveCount(5);
   await expect(sheet.getByRole('button', { name: /shade/ })).toHaveCount(5);
-  await expect(sheet.getByRole('button', { name: /grey/ })).toHaveCount(8);
+  await expect(sheet.getByRole('button', { name: /grey/ })).toHaveCount(0);
   // The recents row does not exist until a shade is used.
   await expect(page.getByRole('group', { name: 'Recent colours' })).toHaveCount(0);
 

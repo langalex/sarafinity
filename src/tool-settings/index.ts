@@ -22,7 +22,6 @@ export {
   type PaletteEntry,
 } from './palette.ts';
 export {
-  GRAYSCALE_ROW,
   SHADE_COUNT_PER_SIDE,
   buildShadeSheet,
   mixWithBlack,
