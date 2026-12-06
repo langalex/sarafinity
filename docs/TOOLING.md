@@ -78,6 +78,32 @@ import { describe, expect, it } from "vite-plus/test";
 Do not run a globally installed linter or formatter against this repository. One
 formatter, one config, no churn. Run `vp check --fix` and commit the result.
 
+## Git hooks
+
+`.githooks/pre-commit` runs `vp check --fix` on the files staged for the commit,
+re-stages anything the fixer changed, and aborts the commit if `vp check` still
+reports an error (for example a type error it cannot fix). Only staged files are
+checked, so the hook stays fast; CI runs the full-project `npx vp check`.
+
+The hook is enabled by `core.hooksPath`, which `npm install` sets through the
+`prepare` script. The devcontainer also runs `npm run hooks:install` as its
+`postCreateCommand`, so a container whose `node_modules` already existed still
+picks up the hook. If `prepare` did not run (for example a pre-existing
+checkout), enable it once with:
+
+```bash
+npm run hooks:install   # git config core.hooksPath .githooks
+```
+
+Bypass the hook for a deliberate work-in-progress commit with
+`git commit --no-verify`. The hook is skipped automatically while a merge,
+rebase, cherry-pick, or revert is in progress, because auto-fixing would rewrite
+a staged result that is still being resolved.
+
+One tradeoff: the hook re-stages a whole file after fixing it, so any unstaged
+hunks in that file become staged. Commit partial work with `--no-verify` when
+that matters.
+
 ## Bundled dependency decisions (M0-1)
 
 These are mandated by the plan (§3, §13 M0-1) rather than chosen here, so they

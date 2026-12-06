@@ -14,7 +14,10 @@ devcontainer up --workspace-folder .
 ```
 
 That single command builds the image, runs each `onCreateCommand` hook in the
-table below, and starts the daemon.
+table below, and starts the daemon. A `postCreateCommand` then enables the
+repository's Git hooks (`npm run hooks:install`), so commits made inside the
+container run `vp check --fix` on staged files (see
+[Tooling](../docs/TOOLING.md#git-hooks)).
 
 Creation-time settings — `runArgs` and every lifecycle command — apply only when
 the container is created, so a container created before a mapping or pin was
@@ -102,14 +105,14 @@ conflict with the published dev server.
 
 ## What each file does
 
-| File                     | Role                                                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server).     |
-| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                            |
-| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.           |
-| `setup-opencode.sh`      | `onCreateCommand`: installs the OpenCode CLI and verifies the binary. Runs once per container creation.            |
-| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation. |
-| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                            |
+| File                     | Role                                                                                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devcontainer.json`      | Image, features, lifecycle commands, and the host port publishes (`6768` Paseo daemon, `5175` app dev server). `postCreateCommand` enables the Git hooks. |
+| `devcontainer-lock.json` | Generated. Pins the feature versions resolved at build time; commit it.                                                                                   |
+| `setup-paseo.sh`         | `onCreateCommand`: installs the CLI and writes `~/.paseo/config.json`. Runs once per container creation.                                                  |
+| `setup-opencode.sh`      | `onCreateCommand`: installs the OpenCode CLI and verifies the binary. Runs once per container creation.                                                   |
+| `setup-playwright.sh`    | `onCreateCommand`: installs Chromium and its system libraries for the e2e suite. Runs once per container creation.                                        |
+| `start-paseo.sh`         | `postStartCommand`: starts the daemon. Idempotent; safe on every start.                                                                                   |
 
 ## Why these settings
 
