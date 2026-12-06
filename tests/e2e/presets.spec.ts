@@ -22,6 +22,24 @@ test('the preset buttons are icon-only but keep their accessible names', async (
     // A glyph, not a word: an SVG child and no text content.
     await expect(button.locator('svg')).toHaveCount(1);
     await expect(button).toHaveText('');
+    // The glyph must actually *paint*: an SVG in the wrong namespace appends
+    // fine and has correct HTML, but lays out at 0×0 and draws nothing (which is
+    // how the icons first shipped invisible). Size and namespace are the check.
+    const glyph = await button.locator('svg').evaluate((node) => ({
+      width: node.getBoundingClientRect().width,
+      height: node.getBoundingClientRect().height,
+      isSvg: node instanceof SVGElement && node.namespaceURI === 'http://www.w3.org/2000/svg',
+      strokes: Array.from(node.querySelectorAll('path')).map(
+        (path) => getComputedStyle(path).stroke,
+      ),
+    }));
+    expect(glyph.isSvg, `${name} glyph is not in the SVG namespace`).toBe(true);
+    expect(glyph.width, `${name} glyph has no width`).toBeGreaterThan(0);
+    expect(glyph.height, `${name} glyph has no height`).toBeGreaterThan(0);
+    expect(glyph.strokes.length, `${name} glyph has no paths`).toBeGreaterThan(0);
+    for (const stroke of glyph.strokes) {
+      expect(stroke, `${name} glyph path is not stroked`).not.toBe('none');
+    }
     // The target stays large enough to tap (48 pt, AGENTS.md §15).
     const box = await button.boundingBox();
     expect(box).not.toBeNull();

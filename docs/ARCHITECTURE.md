@@ -384,7 +384,7 @@ The pieces and their responsibilities:
 | `shade-sheet-content.ts` | builds the tint/shade/grey/recents groups; a tap writes colour, records a recent, closes |
 | `tool-settings-bar.ts` | the size slider — displayed as a circle at the tool's exact width, colour, and opacity — plus icon preset buttons for the **active** tool; no opacity slider (M2-14, ADR 0013) |
 | `tool-size-preview.ts` | pure sizing rules for that circle: exact `widthPx` diameter, clamped; stored colour and opacity |
-| `tool-preset-icon.ts` | the per-preset SVG glyphs (ink, pencil, marker, nib) as testable markup; the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
+| `tool-preset-icon.ts` | the per-preset SVG glyphs (ink, pencil, marker, nib) as markup (for tests) and as real SVG-namespace elements (for the bar); the glyph is `aria-hidden` and the button's name is the preset name (M2-14) |
 | `colour-controls.ts` | mounts chip + tray + sheet and repaints the chip from one subscription |
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |

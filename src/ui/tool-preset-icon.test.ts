@@ -57,4 +57,21 @@ describe('presetIconMarkup', () => {
     );
     expect(Math.max(...widths)).toBeGreaterThan(2 * Math.min(...widths));
   });
+
+  it('carries stroke and size as presentation attributes, not CSS', () => {
+    // CSS from a stylesheet outranks presentation attributes (`stroke="…"` on the
+    // element), and a glyph that relies on them renders invisible under any
+    // `svg { stroke: none }` reset. Presentation attributes are the element's
+    // *own* CSS and sit above inherited values, so they survive a reset either
+    // way — this pins that the glyph is authored that way.
+    for (const id of PRESET_IDS) {
+      const { markup } = presetIconMarkup(id, {});
+      expect(markup, `${id} glyph is not 24 px`).toContain('width="24"');
+      for (const match of markup.matchAll(/<path [^>]*>/g)) {
+        const tag = match[0];
+        expect(tag, `${id} path has no stroke size`).toMatch(/stroke-width="[\d.]+"/);
+        expect(tag, `${id} path has no stroke colour`).toContain('stroke="');
+      }
+    }
+  });
 });

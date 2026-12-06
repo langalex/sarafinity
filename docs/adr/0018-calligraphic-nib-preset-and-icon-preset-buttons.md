@@ -53,10 +53,16 @@ so the version moves with it: v3 files refuse to open on a v2 build with
 layout).
 
 **Preset buttons show a glyph, not a word.** `ui/tool-preset-icon.ts` holds one
-inline-SVG glyph per preset (a testable markup table). The button keeps the
-preset's **name** as its `aria-label` and `title`; the SVG is `aria-hidden` with
-no `<title>`; selection stays `aria-pressed`; the button stays a 48 pt target.
-The markup is mounted with `DOMParser`/`importNode`, never `innerHTML`.
+glyph per preset, built as real SVG-namespace elements with `createElementNS`
+(a testable markup table shadows it for the no-DOM unit tests). The button keeps
+the preset's **name** as its `aria-label` and `title`; the SVG is `aria-hidden`
+with no `<title>`; selection stays `aria-pressed`; the button stays a 48 pt
+target. The element is created in the SVG namespace rather than parsed from
+markup with `DOMParser`: an XML-parsed `svg` imported back into the HTML document
+keeps no namespace, lays out at 0×0, and silently renders nothing — which is
+exactly how the icons first shipped invisible while the DOM assertions passed.
+The e2e check now asserts the glyph paints (namespace, non-zero box, real stroke),
+not just that an `<svg>` exists.
 
 ## Consequences
 

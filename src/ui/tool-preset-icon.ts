@@ -19,14 +19,12 @@
  * - **Drawn in one stroke colour** taken from the caller, so it follows the
  *   bar's palette.
  *
- * **The markup is built from strings, not from `document`.** The unit tests run
- * in the `node` environment (no DOM), and the repository has no DOM test
- * environment; building the markup here keeps the glyphs' accessible attributes
- * unit-testable and leaves only the mount to the Playwright suite, which asserts
- * the buttons by their accessible names. {@link mountPresetIcon} parses the
- * markup as inert XML and adopts the `<svg>` element — it never assigns
- * `innerHTML`, so the rule in AGENTS.md §14 holds even for a table that later
- * grows a computed value.
+ * **The markup string is for tests; the live element is built, not parsed.**
+ * The unit tests run in the `node` environment (no DOM), so {@link presetIconMarkup}
+ * exposes the glyph as a string whose accessible attributes can be asserted. The
+ * button itself gets {@link buildIconElement}, which constructs real SVG-namespace
+ * elements — see {@link mountPresetIcon} for why parsing was the wrong way to get
+ * there. Neither path assigns `innerHTML` (AGENTS.md §14).
  *
  * The original per-device choice was between inline SVG and Unicode glyphs
  * (✒ ✎ ▬). SVG wins because the four marks have to *look* like their stroke —
@@ -120,26 +118,80 @@ export function hasPresetIcon(preset: PenPresetId): boolean {
 /**
  * Mounts a preset's glyph into a button.
  *
- * The markup is parsed as **XML** into a scratch document and the resulting
- * `<svg>` element is adopted into `owner`, so the glyph is never interpreted as
- * HTML and no markup string is assigned to a live element (AGENTS.md §14).
+ * **The element is built with `createElementNS`, not parsed.** `DOMParser` with
+ * `image/svg+xml` returns a document whose elements are created in the *XML*
+ * namespace, not the SVG one: an upstream SVG parser assigns the default
+ * namespace from the root `<svg>` on down, and a plain `importNode` imports the
+ * serialized tag name without it. The result appends cleanly, has the right HTML,
+ * and passes a `querySelector('svg')` assertion — but it is HTML-unknown, not
+ * `SVGElement`, so it lays out at 0×0 and its `stroke`/`stroke-width`
+ * presentation attributes are inert. That is exactly how the glyphs first shipped
+ * invisible while every test passed. Constructing in the SVG namespace (and
+ * copying the attributes onto that element) has no such failure mode: nothing is
+ * ever re-parsed, so no namespace can be lost on the way in.
  *
- * @param owner - The document and button the SVG belongs to.
+ * @param owner - The document the SVG belongs to.
  * @param target - The button to append to.
  * @param preset - The preset whose glyph to draw.
- * @throws Error when the fixed glyph table does not parse as an SVG document,
- *   which can only mean the table itself is corrupt.
  */
 export function mountPresetIcon(owner: Document, target: Element, preset: PenPresetId): void {
-  const parsed = new DOMParser().parseFromString(
-    presetIconMarkup(preset, {}).markup,
-    'image/svg+xml',
-  );
-  const svg = parsed.documentElement;
-  if (svg.localName !== 'svg') {
-    throw new Error(`preset icon: could not parse glyph for ${preset}`);
+  target.append(buildIconElement(owner, preset, {}));
+}
+
+/**
+ * Builds one preset's glyph as a live `SVGSVGElement`.
+ *
+ * Kept public so the e2e suite can prove the element is an `SVGElement` with a
+ * non-zero box — the property a markup string cannot express.
+ *
+ * @param owner - The document the element is created in.
+ * @param preset - The preset whose glyph to draw.
+ * @param options - The stroke colour.
+ * @returns The glyph, ready to append to its button.
+ */
+export function buildIconElement(
+  owner: Document,
+  preset: PenPresetId,
+  options: PresetIconOptions,
+): SVGSVGElement {
+  const svg = owner.createElementNS(SVG_NS, 'svg');
+  const color = options.color ?? 'currentColor';
+  for (const [name, value] of Object.entries(svgAttributes())) {
+    svg.setAttribute(name, value);
   }
-  target.append(owner.importNode(svg, true));
+  for (const glyph of GLYPHS[preset]) {
+    const path = owner.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', glyph.d);
+    path.setAttribute('stroke', color);
+    path.setAttribute('stroke-width', String(glyph.width));
+    path.setAttribute('stroke-linecap', glyph.cap ?? 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    if (glyph.opacity !== undefined) {
+      path.setAttribute('opacity', String(glyph.opacity));
+    }
+    svg.append(path);
+  }
+  return svg;
+}
+
+/** The SVG namespace; an SVG element in any other namespace does not render. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * The `<svg>` attributes: a 24×24 box, no fill, and hidden from assistive tech.
+ *
+ * `width`/`height` are presentation attributes, so they set the default size
+ * without `style`, and a stylesheet can still resize the glyph.
+ */
+function svgAttributes(): Readonly<Record<string, string>> {
+  return {
+    viewBox: ICON_VIEW_BOX,
+    width: String(ICON_PX),
+    height: String(ICON_PX),
+    fill: 'none',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  };
 }
 
 /** One stroked `<path>` with its width, cap, and optional faintness. */
