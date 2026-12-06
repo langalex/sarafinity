@@ -1,6 +1,7 @@
 # 0004 — Invalidate dirty tiles at the commit-time LOD plus cached ancestors, lazily elsewhere
 
-- Status: accepted
+- Status: accepted (amended by ADR 0012: tile addresses are exact structs, not
+  packed numbers; the invalidation rule itself is unchanged)
 - Date: 2026-11-29
 - Milestone: M2
 

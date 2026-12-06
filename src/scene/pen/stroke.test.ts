@@ -193,3 +193,71 @@ describe('buildPenStroke resolution', () => {
     expect(stepPx).toBeLessThanOrEqual(1.5);
   });
 });
+
+/**
+ * Reads a stored stroke back into world coordinates.
+ *
+ * Stored positions are float32 **offsets from `geometry.origin`** (ADR 0012);
+ * every consumer adds the f64 origin back before using a coordinate in world
+ * space.
+ */
+function worldPoints(stroke: PenStroke): [number, number][] {
+  const { xs, ys, origin } = stroke.geometry;
+  const points: [number, number][] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    points.push([(xs[index] ?? 0) + origin.xWorld, (ys[index] ?? 0) + origin.yWorld]);
+  }
+  return points;
+}
+
+describe('buildPenStroke deep-zoom precision', () => {
+  const deep = { ...options, widthWorld: 2 / 16_384 };
+
+  it('stores positions as offsets from an origin near the stroke', () => {
+    const stroke = buildPenStroke(
+      deep,
+      screenWave(16_384).map((s) => ({
+        xWorld: 1_000_000 + s.xWorld,
+        yWorld: -1_000_000 + s.yWorld,
+      })),
+    );
+    // The origin is inside the stroke's own bbox, so the offsets are the size of
+    // the stroke rather than of the document.
+    const { origin, xs } = stroke.geometry;
+    expect(origin.xWorld).toBeGreaterThan(999_000);
+    expect(Math.max(...xs.map(Math.abs))).toBeLessThan(1);
+  });
+
+  it('keeps a 10-device-pixel stroke at 16384x far from the origin from collapsing to a point', () => {
+    // The regression this guards (ADR 0012): with plain f32 world coordinates, a
+    // 10 px stroke at (1e6, 1e6) and 16384x spans 1/3276 world units, far below
+    // the ~0.06-unit float32 quantum at that magnitude. Every point quantised to
+    // the same value and the stroke committed as a degenerate dot.
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    const base = 1_000_000;
+    const samples: RawSample[] = [];
+    for (let step = 0; step <= 10; step += 1) {
+      samples.push(sample(base + step * worldPerPx, base));
+    }
+    const stroke = buildPenStroke({ ...deep, worldPerPx }, samples);
+    const xs = worldPoints(stroke).map(([x]) => x);
+    const distinct = new Set(xs.map((x) => x.toFixed(12))).size;
+    expect(distinct).toBeGreaterThan(5);
+    const spanWorld = Math.max(...xs) - Math.min(...xs);
+    expect(spanWorld).toBeCloseTo(10 * worldPerPx, Math.floor(Math.log10(10 * worldPerPx)) + 3);
+  });
+
+  it('keeps the world-space bbox accurate to a small fraction of a pixel at the ceiling', () => {
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    const base = -1_000_000;
+    const samples = [sample(base, base), sample(base + 100 * worldPerPx, base)];
+    const stroke = buildPenStroke({ ...deep, worldPerPx }, samples);
+    // Half the stroke width, 1/16384 world units, is about 2 device pixels at
+    // dpr 2; the bbox must contain the ink and not overshoot it by a pixel.
+    const halfWidth = deep.widthWorld / 2;
+    expect(stroke.bbox.minYWorld).toBeCloseTo(base - halfWidth, 7);
+    expect(stroke.bbox.maxYWorld).toBeCloseTo(base + halfWidth, 7);
+  });
+});

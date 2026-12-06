@@ -15,7 +15,12 @@ function stroke(id: string): PenStroke {
     bbox: BBOX,
     styleId: 1,
     seed: 0,
-    geometry: { xs: new Float32Array([0, 10]), ys: new Float32Array([0, 10]), pressure: null },
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([0, 10]),
+      ys: new Float32Array([0, 10]),
+      pressure: null,
+    },
   };
 }
 
@@ -97,13 +102,14 @@ describe('UndoStack.pushGroup', () => {
     const store = new SceneStore();
     store.add(stroke('a'));
     store.add(stroke('b'));
-    // Each 2-point stroke retains 16 bytes; the group holds both.
+    // Each 2-point stroke retains 16 bytes of SoA arrays plus the 16-byte
+    // float64 origin (ADR 0012); the group holds both.
     const undo = new UndoStack({ maxRetainedBytes: 1000 });
     undo.pushGroup([
       store.apply({ kind: 'remove', id: objectId('a') }),
       store.apply({ kind: 'remove', id: objectId('b') }),
     ]);
-    expect(undo.retainedBytes()).toBe(32);
+    expect(undo.retainedBytes()).toBe(64);
   });
 
   it('counts a group as one entry against the entry limit', () => {

@@ -87,11 +87,17 @@ export function openContainerIndex(bytes: Uint8Array): ContainerIndex {
  *
  * @param bytes - The whole file (or a window that contains the bucket's range).
  * @param summary - The bucket's summary row.
+ * @param version - The container's version, from `header.version`. A v1 bucket
+ *   holds v1 object records (no origin); a v2 bucket holds v2 records (ADR 0012).
  * @returns The bucket's objects.
  * @throws FileParseError when the range is outside `bytes`, the frame kind is
  *   wrong, the checksum fails, or the declared count disagrees with the summary.
  */
-export function readBucketObjects(bytes: Uint8Array, summary: BucketSummary): SceneObject[] {
+export function readBucketObjects(
+  bytes: Uint8Array,
+  summary: BucketSummary,
+  version: number,
+): SceneObject[] {
   if (summary.offset + summary.bytes > bytes.byteLength) {
     throw new FileParseError(
       'FILE_CORRUPT_INDEX',
@@ -106,7 +112,7 @@ export function readBucketObjects(bytes: Uint8Array, summary: BucketSummary): Sc
       `bucket ${String(summary.bucketI)}:${String(summary.bucketJ)} has kind ${String(chunk.kind)}`,
     );
   }
-  return decodeBucket(chunk.payload, summary.objectCount);
+  return decodeBucket(chunk.payload, summary.objectCount, version);
 }
 
 /**

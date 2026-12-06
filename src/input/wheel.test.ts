@@ -120,7 +120,7 @@ describe('wheelToCameraCommand', () => {
       },
       1,
     );
-    expect(assertKind(command, 'zoom').targetZoom).toBe(256);
+    expect(assertKind(command, 'zoom').targetZoom).toBe(16_384);
     const out = wheelToCameraCommand(
       {
         deltaX: 0,

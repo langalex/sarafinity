@@ -1,6 +1,6 @@
-# `.srfn` file format (v1)
+# `.srfn` file format (v2)
 
-**Status: normative for format version 1.** This document and the codec in
+**Status: normative for format version 2.** This document and the codec in
 `src/persist/format/` must agree; if they do not, the doc is wrong (AGENTS.md
 §9.1). The codec is the source of truth for exact offsets; this file states the
 layout, the invariants, and the compatibility rules.
@@ -56,17 +56,23 @@ append.
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 4 | magic | ASCII `SRFN` |
-| 4 | 2 | version | u16; this build writes and reads `1` |
-| 6 | 2 | flags | u16; `0` in v1, reserved |
+| 4 | 2 | version | u16; this build writes `2` and reads `1`–`2` |
+| 6 | 2 | flags | u16; `0` in v1 and v2, reserved |
 | 8 | 4 | chunkSpanWorld | u32; storage bucket grid edge, default 4096 |
 | 12 | 8 | footerOffset | u64; offset of the footer |
 | 20 | 4 | headerBytes | u32; `64`, so a future header can grow |
 | 24 | 36 | reserved | zeros |
 | 60 | 4 | headerCRC32 | CRC-32 over bytes `[0, 60)` |
 
-A bad magic is `FILE_BAD_MAGIC`; a version above `1` is `UNSUPPORTED_VERSION`; a
-checksum mismatch is `FILE_CORRUPT_HEADER`. The reader locates the footer from
-the meta chunk regardless, so a wrong `footerOffset` is recoverable, not fatal.
+A bad magic is `FILE_BAD_MAGIC`; a version above `2` is `UNSUPPORTED_VERSION`; a
+version below the readable floor is `FILE_BAD_VERSION`; a checksum mismatch is
+`FILE_CORRUPT_HEADER`. The reader locates the footer from the meta chunk
+regardless, so a wrong `footerOffset` is recoverable, not fatal.
+
+The footer carries the same version and **must equal the header's**;
+`parseContainer` rejects a mismatch as `FILE_CORRUPT_FOOTER`. Both record and
+journal decoding use the header's version, because the record layout depends on
+it (see "Object record" below).
 
 ## Chunk frame
 
@@ -125,7 +131,7 @@ summary row's `objectCount`, or the file is corrupt.
 
 ## Object record
 
-Only `pen` exists in v1. Every record starts with a `u8` kind tag (`1` = pen):
+Only `pen` exists in v2. Every record starts with a `u8` kind tag (`1` = pen):
 
 | Size | Field |
 |---|---|
@@ -134,12 +140,28 @@ Only `pen` exists in v1. Every record starts with a `u8` kind tag (`1` = pen):
 | 8 | z (f64) |
 | 4 | styleId (u32) |
 | 8 | seed (f64) |
-| 16 | bbox (4 × f32) |
+| 32 | bbox (4 × f64) — **v2**; v1 stored 4 × f32 |
+| 16 | origin x, y (2 × f64) — **v2 only** |
 | 4 | pointCount (u32, 2 … 10 000) |
 | 1 | hasPressure (`0`/`1`) |
-| 4·n | xs (f32 × n) |
-| 4·n | ys (f32 × n) |
+| 4·n | xs (f32 × n) — offsets from `origin` in v2 |
+| 4·n | ys (f32 × n) — offsets from `origin` in v2 |
 | 4·n | pressure (f32 × n, present only when `hasPressure`) |
+
+**v2 positions are origin-relative** (ADR 0012). `xs`/`ys` are float32 offsets
+from the f64 `origin`, which is stored at the centre of the stroke's centreline
+bounds. That keeps a stroke's precision a function of its own extent rather than
+of its distance from the document origin, which is what makes drawing work at
+16384× zoom anywhere in ±1e6 world space. The origin must be finite; otherwise
+the record is `FILE_BAD_FIELD`. The bbox is also f64 in v2: it is the rect the
+spatial index and tile culling use, and a v1 f32 bbox at world 1e6 rounds inward
+by up to 0.03 units — a thousand device pixels at the zoom ceiling — which would
+cull ink the stroke covers. v1 records decode their f32 bbox unchanged.
+
+**Reading v1.** A v1 record has no origin fields and its `xs`/`ys` are absolute
+world coordinates. The decoder synthesises `origin = (0, 0)`, which reproduces
+the stored coordinates exactly, so a v1 file opens with no rewrite pass and the
+next checkpoint writes it as v2. The reader never writes v1.
 
 Point count is capped **before allocation** (a hostile length costs one
 comparison, not gigabytes). The bbox must be finite and non-inverted; an invalid
@@ -177,7 +199,7 @@ excluding the length prefix and the trailing checksum, so the frame is exactly
 `len + 8` bytes. `type` `1` is a scene op. `seq` is the LSN, monotonic.
 
 Payload is a scene op: `u8` kind (`1` add, `2` remove), then either an object
-record or a length-prefixed id.
+record (in the container's version layout) or a length-prefixed id.
 
 **Style ids in a journal record are indices into the same checkpoint's manifest
 style table.** A journal `add` names a `styleId` but carries no style row —
@@ -201,20 +223,24 @@ append. A record whose *frame* is intact but whose payload is not a valid op
 - CRC-32/ISO-HDLC (the zlib polynomial) everywhere.
 - Caps, enforced before allocation: id 256 B, chunk 64 MB, meta 4 MB, journal
   record 16 MB, 10 000 points per stroke, 65 536 styles, 1 000 000 objects.
-- No compression in v1. The frame's `flags` byte reserves the encoding id so a
-  future version can add one without changing the layout.
+- No compression in v1 or v2. The frame's `flags` byte reserves the encoding id
+  so a future version can add one without changing the layout.
 
 ## Versioning and compatibility
 
-- **Major version** is the header's `version`. A reader refuses a version it does
-  not know (`UNSUPPORTED_VERSION`) with a message telling the user to update —
-  it never guesses at a newer layout.
+- **Major version** is the header's `version`. A reader refuses a version above
+  the one it knows (`UNSUPPORTED_VERSION`) with a message telling the user to
+  update — it never guesses at a newer layout.
+- **Older readable versions are migrated on read.** v1 is readable: its records
+  decode with `origin = (0, 0)` and absolute coordinates, and the first
+  checkpoint rewrites the file as v2 (ADR 0012). A version below the floor is
+  `FILE_BAD_VERSION`.
 - **Unknown chunk kinds are skipped**, so a minor addition (a new optional
   section) does not stop an older reader.
-- **Unknown fields** cannot appear inside a known chunk in v1; adding one is a
-  version bump.
-- This build writes and reads exactly version 1. There is no older version to
-  migrate from, and no migration code is carried until there is.
+- **Unknown fields** cannot appear inside a known chunk without a version bump.
+- This build writes v2 and reads v1–v2. The compatibility matrix is one line per
+  version, and every older version has a migration test against a checked-in
+  fixture (`src/persist/format/fixtures/`).
 
 ## Failure codes
 
@@ -230,4 +256,4 @@ append. A record whose *frame* is intact but whose payload is not a valid op
 The plan (§9.2) reserves sections this build does not write: a tile cache region,
 a preview PNG, and a text-string table. They are additive (new chunk kinds) and
 will not change the layout above. Layers exist in the object's `layerId` and in
-the manifest's future shape, but the v1 UI exposes one layer (ADR 0006).
+the manifest's future shape, but the UI exposes one layer (ADR 0006).

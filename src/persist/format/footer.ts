@@ -25,11 +25,13 @@
 import { ByteReader } from './byte-reader.ts';
 import { ByteWriter } from './byte-writer.ts';
 import { crc32 } from './crc32.ts';
-import { FOOTER_BYTES, FOOTER_MAGIC, FORMAT_VERSION } from './constants.ts';
+import { FOOTER_BYTES, FOOTER_MAGIC, FORMAT_VERSION, MIN_READABLE_VERSION } from './constants.ts';
 import { FileParseError } from './errors.ts';
 
 /** The footer's values. */
 export interface ContainerFooter {
+  /** The format version the footer was written for. */
+  readonly version: number;
   readonly indexOffset: number;
   readonly indexBytes: number;
   readonly journalStart: number;
@@ -83,11 +85,15 @@ export function readFooter(bytes: Uint8Array, offset: number, fileLength: number
     throw new FileParseError('FILE_CORRUPT_FOOTER', 'footer magic missing');
   }
   const version = reader.u16();
-  if (version !== FORMAT_VERSION) {
+  // A footer from a newer writer is unreadable; an older one is readable while a
+  // migration exists (v1 → v2, ADR 0012). The header's version is the one the
+  // object decoder uses, and the two must agree — `parseContainer` compares them.
+  if (version > FORMAT_VERSION || version < MIN_READABLE_VERSION) {
     throw new FileParseError('FILE_CORRUPT_FOOTER', `footer version ${String(version)}`);
   }
   reader.u16();
   const footer: ContainerFooter = {
+    version,
     indexOffset: reader.u64(),
     indexBytes: reader.u64(),
     journalStart: reader.u64(),

@@ -20,7 +20,7 @@
  * the plan rather than silently assumed.
  */
 
-import { MIN_LOD, tilesInvalidatedBy, type TileKey } from '../render/index.ts';
+import { MIN_LOD, TileIndex, tilesInvalidatedBy, type TileKey } from '../render/index.ts';
 import type { WorldRect } from '../shared/index.ts';
 
 /** The one method draining the queue needs from a rasterizer. */
@@ -30,7 +30,7 @@ export interface TileProducer {
 
 /** A deduplicated queue of tiles waiting to be rasterized. */
 export class DirtyTileQueue {
-  private readonly pending = new Map<number, TileKey>();
+  private readonly pending = new TileIndex<true>();
   private readonly order: TileKey[] = [];
   /** Receives drained bitmaps, so this class owns no storage. */
   private readonly sink: (tile: TileKey, bitmap: unknown) => void;
@@ -66,11 +66,10 @@ export class DirtyTileQueue {
    * @param tile - The tile to rasterize.
    */
   push(tile: TileKey): void {
-    const key = packKey(tile);
-    if (this.pending.has(key)) {
+    if (this.pending.has(tile)) {
       return;
     }
-    this.pending.set(key, tile);
+    this.pending.set(tile, true);
     this.order.push(tile);
   }
 
@@ -140,7 +139,7 @@ export class DirtyTileQueue {
       if (tile === undefined) {
         break;
       }
-      this.pending.delete(packKey(tile));
+      this.pending.delete(tile);
       this.sink(tile, rasterizer.rasterize(tile));
       count += 1;
     }
@@ -164,17 +163,6 @@ export class DirtyTileQueue {
     this.pending.clear();
     this.order.length = 0;
   }
-}
-
-/**
- * Packs a tile address into a dedupe key.
- *
- * The same layout as `encodeTileKey`, but inlined here so the queue does not
- * depend on the render module for a hot-path hash. It cannot collide for any
- * address the render module accepts.
- */
-function packKey(tile: TileKey): number {
-  return (tile.lod * 2 ** 40 + (tile.i + 2 ** 19) * 2 ** 20 + (tile.j + 2 ** 19)) * 4 + tile.lod;
 }
 
 /** True when every bound is finite, so the rect can be converted to tiles. */

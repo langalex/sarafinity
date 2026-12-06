@@ -75,6 +75,27 @@ describe('PenTool stroke lifecycle', () => {
     expect(tool.end(sample(5, 5))).toBeUndefined();
   });
 
+  it('treats the tap threshold as screen-space, so a deliberate line at 16384x is not a tap', () => {
+    // ADR 0012: a world-fixed half-unit threshold is ~8000 device pixels of
+    // travel at the zoom ceiling, so a deliberate 4-pixel line would be refused.
+    // 4 device pixels at 16384x on a 2x display is 4 / 32768 world units.
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    const tool = createTool({ worldPerPx: () => worldPerPx });
+    tool.begin(sample(0, 0));
+    const stroke = tool.end(sample(4 * worldPerPx, 0));
+    expect(stroke).toBeDefined();
+  });
+
+  it('still refuses a sub-pixel wobble at 16384x, which is a tap and not ink', () => {
+    const zoom = 16_384;
+    const worldPerPx = 1 / (zoom * 2);
+    const tool = createTool({ worldPerPx: () => worldPerPx });
+    tool.begin(sample(0, 0));
+    // A quarter of a device pixel is below the threshold.
+    expect(tool.end(sample(0.25 * worldPerPx, 0))).toBeUndefined();
+  });
+
   it('commits nothing when end arrives without a begin', () => {
     expect(createTool().end(sample(10, 10))).toBeUndefined();
   });

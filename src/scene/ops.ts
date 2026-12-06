@@ -47,5 +47,9 @@ export function retainedBytes(op: SceneOp): number {
     return 0;
   }
   const { geometry } = op.object;
-  return geometry.xs.byteLength + geometry.ys.byteLength + (geometry.pressure?.byteLength ?? 0);
+  // The origin is two f64 numbers, negligible next to the arrays but counted so
+  // the budget matches what is actually retained (ADR 0012).
+  return (
+    geometry.xs.byteLength + geometry.ys.byteLength + (geometry.pressure?.byteLength ?? 0) + 16
+  );
 }

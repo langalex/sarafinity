@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { buildContainer, parseContainer, type ContainerInput } from './container.ts';
+import { FORMAT_VERSION } from './constants.ts';
 import { readHeader } from './header.ts';
 import { FileParseError } from './errors.ts';
 import { crc32 } from './crc32.ts';
@@ -23,6 +24,7 @@ function stroke(id: string, x: number): SceneObject {
     styleId: 1,
     seed: 0,
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([x, x + 10]),
       ys: new Float32Array([0, 10]),
       pressure: null,
@@ -46,7 +48,7 @@ describe('buildContainer', () => {
     const bytes = buildContainer(input());
     expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe('SRFN');
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    expect(view.getUint16(4, true)).toBe(1);
+    expect(view.getUint16(4, true)).toBe(FORMAT_VERSION);
     // headerCRC32 is the last field of the 64-byte header.
     const header = bytes.subarray(0, 64);
     expect(view.getUint32(60, true)).toBe(crc32(header.subarray(0, 60)));
@@ -78,6 +80,7 @@ describe('buildContainer', () => {
     const original: SceneObject = {
       ...stroke('stroke-00000001', -12345.5),
       geometry: {
+        origin: { xWorld: 0, yWorld: 0 },
         xs: new Float32Array([1.5, -2.25, 4.75]),
         ys: new Float32Array([0.125, 99.5, -3.0625]),
         pressure: new Float32Array([0.1, 0.5, 0.9]),
@@ -92,6 +95,24 @@ describe('buildContainer', () => {
       0.5,
       Math.fround(0.9),
     ]);
+  });
+
+  it('round-trips the bbox exactly in f64, so a deep-zoom cull rect is not rounded inward', () => {
+    // ADR 0012: an f32 bbox at world 1e6 is off by up to 0.03 units, which is a
+    // thousand device pixels at the zoom ceiling. v2 stores it in f64.
+    const original: SceneObject = {
+      ...stroke('stroke-00000001', 0),
+      bbox: {
+        minXWorld: 1_000_000.000_01,
+        minYWorld: 999_999.999_99,
+        maxXWorld: 1_000_001.000_02,
+        maxYWorld: 1_000_002.000_03,
+      },
+    };
+    const loaded = requirePenStroke(
+      parseContainer(buildContainer(input({ objects: [original] }))).objects[0],
+    );
+    expect(loaded.bbox).toEqual(original.bbox);
   });
 
   it('places the footer right after the meta chunk, so its offset is derivable', () => {
@@ -138,7 +159,7 @@ describe('parseContainer', () => {
 
   it('rejects a future major version with UNSUPPORTED_VERSION', () => {
     const bytes = buildContainer(input());
-    new DataView(bytes.buffer).setUint16(4, 2, true);
+    new DataView(bytes.buffer).setUint16(4, FORMAT_VERSION + 1, true);
     // Repair the header CRC so the version check, not the checksum, is what fails.
     new DataView(bytes.buffer).setUint32(60, crc32(bytes.subarray(0, 60)), true);
     expect(() => parseContainer(bytes)).toThrow(/UNSUPPORTED_VERSION/);
@@ -197,7 +218,7 @@ describe('readHeader', () => {
   it('reads the header without parsing the rest, for a range-read open', () => {
     const bytes = buildContainer(input());
     const header = readHeader(bytes.subarray(0, 64));
-    expect(header.version).toBe(1);
+    expect(header.version).toBe(FORMAT_VERSION);
     expect(header.footerOffset).toBe(parseContainer(bytes).header.footerOffset);
   });
 

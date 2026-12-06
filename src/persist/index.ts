@@ -23,6 +23,7 @@ export {
   type ContainerInput,
   type ParsedContainer,
 } from './format/container.ts';
+export { FORMAT_VERSION, MIN_READABLE_VERSION } from './format/constants.ts';
 export { openContainerIndex, readBucketObjects, type ContainerIndex } from './format/open.ts';
 export {
   FileParseError,

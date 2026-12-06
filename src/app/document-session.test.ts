@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
 import { attachDocument } from './document-session.ts';
 import {
   DEFAULT_STYLE_ID,
@@ -9,7 +10,7 @@ import {
   type PenStroke,
 } from '../scene/index.ts';
 import type { IoClient } from '../persist/index.ts';
-import { DocumentStore } from '../persist/index.ts';
+import { DocumentStore, FORMAT_VERSION, parseContainer } from '../persist/index.ts';
 
 function stroke(id: string): PenStroke {
   return {
@@ -20,7 +21,12 @@ function stroke(id: string): PenStroke {
     bbox: { minXWorld: 0, minYWorld: 0, maxXWorld: 10, maxYWorld: 10 },
     styleId: DEFAULT_STYLE_ID,
     seed: 0,
-    geometry: { xs: new Float32Array([0, 10]), ys: new Float32Array([0, 10]), pressure: null },
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array([0, 10]),
+      ys: new Float32Array([0, 10]),
+      pressure: null,
+    },
   };
 }
 
@@ -274,6 +280,46 @@ describe('attachDocument', () => {
 
     expect(styles.size()).toBe(1);
     expect(store.get(objectId('persisted'))?.styleId).toBe(DEFAULT_STYLE_ID);
+  });
+
+  it('rewrites a v1 document as the current version on open, before autosave attaches', async () => {
+    // ADR 0012: the journal writer emits the current version, so appending to a
+    // v1 file would leave it self-inconsistent. The open path checkpoints first;
+    // the stroke must survive the rewrite with its absolute coordinates intact.
+    // The fixture is a real v1 container: one checkpoint stroke at 1e6 and one
+    // journal stroke at world 50.
+    const io = new MemoryIo();
+    const fixture = readFileSync(
+      new URL('../persist/format/fixtures/v1-container.bin', import.meta.url),
+    );
+    io.files.set('default.srfn', new Uint8Array(fixture));
+    const { store, styles } = scene();
+
+    const attached = await attachDocument({ io, store, styles, now: () => 0 });
+
+    const rewritten = io.files.get('default.srfn');
+    if (rewritten === undefined) {
+      throw new Error('expected the document to remain on disk');
+    }
+    const parsed = parseContainer(rewritten);
+    expect(parsed.header.version).toBe(FORMAT_VERSION);
+    // Every object, checkpoint and journal alike, survives the rewrite.
+    expect(parsed.objects.map((object) => object.id).sort()).toEqual([
+      'stroke-checkpoint',
+      'stroke-journal',
+    ]);
+    expect(parsed.records).toHaveLength(0);
+    // The migrated stroke keeps its absolute coordinates (v1's implicit origin
+    // is zero). The rewrite writes it as a valid v2 record; it is not rebased,
+    // because its stored precision is whatever v1 gave it and rebasing cannot
+    // recover lost bits (ADR 0012).
+    const legacy = store.get(objectId('stroke-checkpoint'));
+    if (legacy?.kind !== 'pen') {
+      throw new Error('expected the legacy stroke to load');
+    }
+    expect(legacy.geometry.xs[0]).toBeCloseTo(1_000_000, 3);
+    expect(attached?.recoveredEdits).toBe(1);
+    attached?.dispose();
   });
 
   it('returns undefined when the worker cannot start', async () => {

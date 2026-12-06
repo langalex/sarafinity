@@ -25,7 +25,13 @@
  *   last known value forward.
  */
 
-import { buildPenStroke, type LayerId, type ObjectId, type PenStroke } from '../scene/index.ts';
+import {
+  DEFAULT_WORLD_PER_PX,
+  buildPenStroke,
+  type LayerId,
+  type ObjectId,
+  type PenStroke,
+} from '../scene/index.ts';
 import type { PenPresetId, StyleId } from '../scene/index.ts';
 
 /**
@@ -77,12 +83,15 @@ export interface PenToolOptions {
 }
 
 /**
- * Shortest gesture, in world units, that becomes a stroke rather than a tap.
+ * Shortest gesture, in device pixels, that becomes a stroke rather than a tap.
  *
- * Half a world unit is below what a deliberate line can be at normal zoom, and
- * above the jitter of a finger held still on glass.
+ * Screen-space, like the stroke pipeline's own thresholds: at deep zoom a
+ * world-fixed 0.5-unit threshold is thousands of pixels of travel, so a
+ * deliberate line at 16384× would be rejected as a tap (ADR 0012). The value is
+ * below what a deliberate line covers and above the jitter of a finger held
+ * still on glass.
  */
-const MIN_TRAVEL_WORLD = 0.5;
+const MIN_TRAVEL_PX = 0.5;
 
 /** A sample as the stroke pipeline consumes it. */
 interface RawSample {
@@ -192,7 +201,10 @@ export class PenTool {
     }
     const samples = this.samples;
     this.reset();
-    if (samples.length < 2 || travelWorld(samples) < MIN_TRAVEL_WORLD) {
+    // Read at commit, for the same reason the resample step is: the threshold is
+    // screen-space and the camera may have zoomed since the gesture began.
+    const worldPerPx = this.options.worldPerPx?.() ?? DEFAULT_WORLD_PER_PX;
+    if (samples.length < 2 || travelWorld(samples) < MIN_TRAVEL_PX * worldPerPx) {
       return undefined;
     }
     return this.build(samples);

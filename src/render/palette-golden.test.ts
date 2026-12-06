@@ -95,6 +95,7 @@ function strokeAt(xWorld: number, styleId: number): PenStroke {
     styleId,
     bbox: { minXWorld: xWorld - 10, minYWorld: -10, maxXWorld: xWorld + 10, maxYWorld: 10 },
     geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
       xs: new Float32Array([xWorld - 4, xWorld, xWorld + 4]),
       ys: new Float32Array([0, 0, 0]),
       pressure: new Float32Array([0.5, 0.5, 0.5]),

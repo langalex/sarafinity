@@ -9,15 +9,25 @@
  * 2. **A pinned tile is never evicted.** "Pinned" means "drawn in the frame being
  *    built right now". Pins win over the byte budget, because a frame that
  *    evicts the tile it is compositing draws garbage or nothing.
+ *
+ * **Addressing is exact.** ADR 0012: a tile key is `(lod, i, j)` held in a
+ * {@link TileIndex}; the old packed-number key aliased distinct tiles once the
+ * pyramid reached deep zoom. Recency comes from a `Map` keyed by the canonical
+ * address object that `set` stored: `get` re-inserts that same object, so the
+ * first entry the iterator yields is the least recently used. The map never
+ * allocates a key on the hot path — `TileIndex.get` hands back the canonical
+ * address — and the standard Map-as-LRU trick keeps eviction to one lookup.
  */
 
 import type { WorldRect } from '../shared/geometry.ts';
 import { worldRectIntersects } from '../shared/geometry.ts';
+import { TileIndex } from './tile-index.ts';
 import type { TileKey } from './tile-key.ts';
-import { decodeTileKey, encodeTileKey, tileWorldRect } from './tile-key.ts';
+import { tileWorldRect } from './tile-key.ts';
 
 interface CacheEntry {
-  readonly key: number;
+  /** The canonical address this entry was stored under; also the LRU key. */
+  readonly tile: TileKey;
   readonly bitmap: ImageBitmap;
   readonly bytes: number;
 }
@@ -44,17 +54,18 @@ export interface CacheStats {
 /**
  * Byte-budgeted LRU of tile bitmaps.
  *
- * Recency comes from `Map` insertion order: `get` re-inserts on a hit, so the
- * first entry the iterator yields is always the least recently used. This is the
- * standard Map-as-LRU trick and it keeps the hot path to one map operation.
+ * `entries` answers "which bitmap is at this address?" in three map probes;
+ * `order` holds the same canonical address objects in recency order. Neither
+ * builds a string or a packed key, so a lookup allocates nothing.
  */
 export class TileCache {
-  private readonly cache = new Map<number, CacheEntry>();
+  private readonly entries = new TileIndex<CacheEntry>();
+  private readonly order = new Map<TileKey, CacheEntry>();
+  private readonly pinned = new TileIndex<true>();
   private budgetBytes: number;
   private bytes = 0;
   private hits = 0;
   private misses = 0;
-  private readonly pinned = new Set<number>();
 
   constructor(budgetBytes: number) {
     if (!Number.isFinite(budgetBytes) || budgetBytes <= 0) {
@@ -70,16 +81,15 @@ export class TileCache {
    * @returns The bitmap, or `undefined` on a miss.
    */
   get(key: TileKey): ImageBitmap | undefined {
-    const packed = encodeTileKey(key.i, key.j, key.lod);
-    const entry = this.cache.get(packed);
+    const entry = this.entries.get(key);
     if (entry === undefined) {
       this.misses += 1;
       return undefined;
     }
     this.hits += 1;
-    // Re-insert to move it to the most-recent end of the iteration order.
-    this.cache.delete(packed);
-    this.cache.set(packed, entry);
+    // Re-insert the canonical address to move it to the most-recent end.
+    this.order.delete(entry.tile);
+    this.order.set(entry.tile, entry);
     return entry.bitmap;
   }
 
@@ -95,7 +105,7 @@ export class TileCache {
    * @returns True when the tile is resident.
    */
   has(key: TileKey): boolean {
-    return this.cache.has(encodeTileKey(key.i, key.j, key.lod));
+    return this.entries.has(key);
   }
 
   /**
@@ -105,15 +115,14 @@ export class TileCache {
    * @param bitmap - The rendered tile.
    */
   set(key: TileKey, bitmap: ImageBitmap): void {
-    const packed = encodeTileKey(key.i, key.j, key.lod);
-    const previous = this.cache.get(packed);
-    if (previous !== undefined) {
-      this.cache.delete(packed);
-      this.bytes -= previous.bytes;
-      previous.bitmap.close();
-    }
+    this.remove(key);
+    // Freeze the address: the caller's object is short-lived and the cache keys
+    // recency by identity, so a fresh object would make the same tile look new.
+    const tile: TileKey = { i: key.i, j: key.j, lod: key.lod };
     const bytes = bitmap.width * bitmap.height * 4;
-    this.cache.set(packed, { key: packed, bitmap, bytes });
+    const entry: CacheEntry = { tile, bitmap, bytes };
+    this.entries.set(tile, entry);
+    this.order.set(tile, entry);
     this.bytes += bytes;
     this.evictToBudget();
   }
@@ -124,12 +133,23 @@ export class TileCache {
    * @param key - The tile address.
    */
   delete(key: TileKey): void {
-    const packed = encodeTileKey(key.i, key.j, key.lod);
-    const entry = this.cache.get(packed);
+    this.remove(key);
+  }
+
+  /**
+   * Removes and closes one tile by address, if it is resident.
+   *
+   * A pin survives the removal: pins are taken once per frame on the *address*,
+   * and replacing or deleting a tile within that frame must not make the address
+   * evictable again (the original number-keyed cache had the same rule).
+   */
+  private remove(key: TileKey): void {
+    const entry = this.entries.get(key);
     if (entry === undefined) {
       return;
     }
-    this.cache.delete(packed);
+    this.entries.delete(entry.tile);
+    this.order.delete(entry.tile);
     this.bytes -= entry.bytes;
     entry.bitmap.close();
   }
@@ -150,15 +170,13 @@ export class TileCache {
    */
   dropFinerThan(dirtyWorld: WorldRect, lod: number): TileKey[] {
     const dropped: TileKey[] = [];
-    for (const [packed, entry] of this.cache) {
-      const tile = decodeTileKey(packed);
-      if (tile.lod <= lod) {
+    for (const [tile, entry] of this.order) {
+      if (tile.lod <= lod || !worldRectIntersects(tileWorldRect(tile), dirtyWorld)) {
         continue;
       }
-      if (!worldRectIntersects(tileWorldRect(tile), dirtyWorld)) {
-        continue;
-      }
-      this.cache.delete(packed);
+      this.entries.delete(tile);
+      this.order.delete(tile);
+      this.pinned.delete(tile);
       this.bytes -= entry.bytes;
       entry.bitmap.close();
       dropped.push(tile);
@@ -168,10 +186,11 @@ export class TileCache {
 
   /** Removes and closes every tile. Used on teardown and device-loss recovery. */
   clear(): void {
-    for (const entry of this.cache.values()) {
+    for (const entry of this.order.values()) {
       entry.bitmap.close();
     }
-    this.cache.clear();
+    this.order.clear();
+    this.entries.clear();
     this.pinned.clear();
     this.bytes = 0;
   }
@@ -179,19 +198,19 @@ export class TileCache {
   /**
    * Pins a tile so it cannot be evicted during the current frame.
    *
-   * @param packedKey - A key from `encodeTileKey`.
+   * @param tile - The tile address.
    */
-  pin(packedKey: number): void {
-    this.pinned.add(packedKey);
+  pin(tile: TileKey): void {
+    this.pinned.set(tile, true);
   }
 
   /**
    * Releases a pin taken by {@link pin}.
    *
-   * @param packedKey - A key from `encodeTileKey`.
+   * @param tile - The tile address.
    */
-  unpin(packedKey: number): void {
-    this.pinned.delete(packedKey);
+  unpin(tile: TileKey): void {
+    this.pinned.delete(tile);
   }
 
   /**
@@ -212,7 +231,7 @@ export class TileCache {
 
   /** Number of resident tiles. */
   size(): number {
-    return this.cache.size;
+    return this.order.size;
   }
 
   /** Bytes currently held. */
@@ -224,7 +243,7 @@ export class TileCache {
   stats(): CacheStats {
     const lookups = this.hits + this.misses;
     return {
-      size: this.cache.size,
+      size: this.order.size,
       byteSize: this.bytes,
       hits: this.hits,
       misses: this.misses,
@@ -236,14 +255,15 @@ export class TileCache {
     if (this.bytes <= this.budgetBytes) {
       return;
     }
-    for (const [packed, entry] of this.cache) {
+    for (const [tile, entry] of this.order) {
       if (this.bytes <= this.budgetBytes) {
         return;
       }
-      if (this.pinned.has(packed)) {
+      if (this.pinned.has(tile)) {
         continue;
       }
-      this.cache.delete(packed);
+      this.entries.delete(tile);
+      this.order.delete(tile);
       this.bytes -= entry.bytes;
       entry.bitmap.close();
     }

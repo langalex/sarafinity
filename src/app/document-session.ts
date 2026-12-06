@@ -22,6 +22,7 @@ import type { SceneStore, StyleTable } from '../scene/index.ts';
 import type { WorldRect } from '../shared/index.ts';
 import {
   DocumentStore,
+  FORMAT_VERSION,
   loadSceneFromContainer,
   rebaseStyles,
   startIoWorker,
@@ -154,6 +155,22 @@ async function openOrCreate(options: {
   // but the screen blank until an unrelated edit happened to dirty the region —
   // the failure the reload e2e caught.
   const document = DocumentStore.attach(io, name, documentId, opened.lastAppliedLsn);
+  // A file written by an older format version is migrated before autosave
+  // attaches (ADR 0012). The journal writer always emits the current version, so
+  // appending to a v1 file would leave records the v1 header cannot describe;
+  // rewriting the checkpoint first is what keeps "read an old version, write the
+  // new one" true for the whole file. The loaded scene is already in the live
+  // store, so the rewrite carries every stroke through unchanged.
+  if (opened.parsed.header.version < FORMAT_VERSION) {
+    // `loaded.store`, not the live one: the migration's job is to rewrite the
+    // file the open just read. Strokes drawn during the async open reach disk
+    // through the ordinary journal, and the checkpoint LSN is the resumed one.
+    await document.checkpoint({
+      store: loaded.store,
+      styles,
+      checkpointLsn: opened.lastAppliedLsn,
+    });
+  }
   return {
     document,
     objects: loaded.store.queryVisible(EVERYWHERE).filter(isPenStroke),

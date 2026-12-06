@@ -11,9 +11,6 @@ export {
   MIN_LOD,
   TILE_SIZE_PX,
   ancestorsOf,
-  clampTileIndex,
-  decodeTileKey,
-  encodeTileKey,
   idealLod,
   parentTile,
   tileKeyAt,
@@ -23,6 +20,7 @@ export {
   visibleTiles,
   type TileKey,
 } from './tile-key.ts';
+export { TileIndex } from './tile-index.ts';
 export { viewportWorldRect } from './viewport.ts';
 export { TileCache, tileByteSize, type CacheStats } from './tile-cache.ts';
 export { FrameScheduler, type FrameHost, type SchedulerStats } from './scheduler.ts';

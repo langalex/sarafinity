@@ -63,17 +63,36 @@ export function layerId(id: string): LayerId {
   return id as LayerId;
 }
 
+/** A world-space origin stored with a stroke's geometry (ADR 0012). */
+export interface StrokeOrigin {
+  readonly xWorld: number;
+  readonly yWorld: number;
+}
+
 /**
- * Struct-of-arrays stroke geometry (plan §6.1).
+ * Struct-of-arrays stroke geometry (plan §6.1, ADR 0012).
  *
  * Parallel `Float32Array`s rather than an array of point objects: the arrays are
  * what the rasterizer iterates per tile, and a million small objects is both a
  * memory and a cache problem. `pressure` is absent for input that carries none
  * (a mouse), and its absence is meaningful — a synthesised 0.5 would change the
  * stroke's appearance.
+ *
+ * **Positions are offsets from `origin`, not absolute world coordinates.**
+ * ADR 0012: float32's quantum grows with magnitude, so a stroke near world
+ * (1e6, 1e6) at 16384× zoom collapsed to a single value — the stored geometry
+ * could not represent a ten-pixel stroke. Offsets are the size of the stroke
+ * itself (always a screenful at the zoom it was drawn), so the stored precision
+ * no longer depends on where in the document the ink sits. The origin is stored
+ * in float64; every consumer adds it back before using a coordinate in world
+ * space.
  */
 export interface StrokeGeometry {
+  /** World position of the geometry's local `(0, 0)`. */
+  readonly origin: StrokeOrigin;
+  /** X offsets from {@link origin}, in world units. */
   readonly xs: Float32Array;
+  /** Y offsets from {@link origin}, in world units. */
   readonly ys: Float32Array;
   /** Normalized pressure per point, `[0, 1]`, or `null` when unsupported. */
   readonly pressure: Float32Array | null;

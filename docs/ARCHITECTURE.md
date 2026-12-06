@@ -165,9 +165,9 @@ Load-bearing rules:
 
 - **World-aligned tiles.** A tile covers `[i·S, (i+1)·S)` with `S = 512 / 2^lod`,
   so panning never invalidates a tile.
-- **Keys are packed into one safe integer** with an error on out-of-range input
-  rather than aliasing: two tiles sharing a key would silently draw the wrong
-  content. The lod is stored twice so a corrupt key is detectable.
+- **Tile addresses are exact, not packed.** `{i, j, lod}` is held in a
+  `TileIndex` (three nested maps). A packed safe-integer key cannot hold two
+  deep-zoom indices plus the lod without aliasing (ADR 0012).
 - **`idealLod` includes `dpr`** because tiles are device-pixel bitmaps, even
   though the projection does not.
 - **Eviction always calls `close()`.** An `ImageBitmap` holds GPU memory the GC
@@ -190,7 +190,10 @@ Drawing-specific rules, all in `stroke-path.ts`, `tile-draw-plan.ts`, and
   document spans ±1e6, so without culling every tile would draw everything.
 - **Rasterize in tile-local coordinates.** Geometry is `Float32Array`, whose
   quantum at (1e6, 1e6) is ~0.06 units. Subtracting the tile origin before the
-  path is built is what keeps a 256× zoom sub-pixel accurate (plan §5.1).
+  path is built is what keeps a 16384× zoom sub-pixel accurate (plan §5.1,
+  ADR 0012). Stored positions are additionally offsets from a per-stroke f64
+  origin, so the quantum is set by the stroke's own extent rather than by its
+  distance from the document origin.
 - **Paint order is (layer, z, id).** The id tiebreak keeps two objects at the same
   `z` in a stable order across devices and reloads; `localeCompare` is avoided
   because paint order must not depend on runtime locale data.
