@@ -199,6 +199,26 @@ test('a new image opens empty, then last-access sorting puts it first', async ({
   await expectCardIds(page, [DEFAULT_ID, newId]);
 });
 
+test('opening an image frames content drawn away from the origin', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('canvas[data-layer="scene"]')).toBeVisible();
+
+  // Pan far enough that the world origin — where the boot camera starts — is
+  // nowhere near the ink. Before the open-view fit, reopening this image showed
+  // a blank canvas until the user went looking for the drawing.
+  await page.locator('#app > div[tabindex]').focus();
+  for (let index = 0; index < 40; index += 1) {
+    await page.keyboard.press('ArrowLeft');
+  }
+  await drawStroke(page);
+  await expectSceneInk(page);
+
+  await openGallery(page);
+  await page.locator(`.gallery-card[data-document-id="${DEFAULT_ID}"] .gallery-open`).click();
+
+  await expectSceneInk(page);
+});
+
 test('deleting an image needs an inline confirmation and a dialog', async ({ page }) => {
   await page.goto('/');
   await openGallery(page);
