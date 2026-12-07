@@ -8,9 +8,9 @@
  *
  * Accessibility choices that shape the markup:
  *
- * - Every action is a real `<button>` with a name that includes both dates,
- *   so a screen reader announces "Open image created …", not "Open" eight
- *   times, even though images carry no titles.
+ * - The preview is itself a real `<button>`: tapping or clicking an image opens
+ *   it. Its name includes both dates, so a screen reader announces "Open image
+ *   created …", not "Open" eight times, even though images carry no titles.
  * - Delete is a two-step action: the first press replaces it with an explicit
  *   "Delete?" confirmation and a cancel, and moves focus to the confirmation.
  *   The second press opens a modal `<dialog>`; only confirming there deletes.

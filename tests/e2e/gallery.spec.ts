@@ -162,10 +162,13 @@ test('the gallery shows a captured preview and both dates', async ({ page }) => 
 
   // The preview is a real rendering of the stroke, not a placeholder bitmap.
   expect(await previewInkPixelCount(page, DEFAULT_ID)).toBeGreaterThan(100);
-  const open = card.getByRole('button', { name: /^Open / });
-  const openBox = await open.boundingBox();
-  expect(openBox?.width ?? 0).toBeGreaterThanOrEqual(48);
-  expect(openBox?.height ?? 0).toBeGreaterThanOrEqual(48);
+  // The image itself is the open control; there is no separate Open button.
+  const previewButton = card.getByRole('button', { name: /^Open / });
+  await expect(previewButton.locator('img.gallery-preview')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
+  const previewBox = await previewButton.boundingBox();
+  expect(previewBox?.width ?? 0).toBeGreaterThanOrEqual(48);
+  expect(previewBox?.height ?? 0).toBeGreaterThanOrEqual(48);
 });
 
 test('a new image opens empty, then last-access sorting puts it first', async ({ page }) => {
@@ -192,7 +195,9 @@ test('a new image opens empty, then last-access sorting puts it first', async ({
   await expectCardIds(page, [newId, DEFAULT_ID]);
 
   // Opening the older image restores its own ink and moves it to the top.
-  await page.locator(`.gallery-card[data-document-id="${DEFAULT_ID}"] .gallery-open`).click();
+  await page
+    .locator(`.gallery-card[data-document-id="${DEFAULT_ID}"] .gallery-preview-button`)
+    .click();
   await expect(page.locator('canvas[data-layer="scene"]')).toBeVisible();
   await expect.poll(async () => inkPixelCount(page), { timeout: 5000 }).toBeGreaterThan(50);
   await openGallery(page);
@@ -214,7 +219,9 @@ test('opening an image frames content drawn away from the origin', async ({ page
   await expectSceneInk(page);
 
   await openGallery(page);
-  await page.locator(`.gallery-card[data-document-id="${DEFAULT_ID}"] .gallery-open`).click();
+  await page
+    .locator(`.gallery-card[data-document-id="${DEFAULT_ID}"] .gallery-preview-button`)
+    .click();
 
   await expectSceneInk(page);
 });
@@ -228,10 +235,11 @@ test('deleting an image needs an inline confirmation and a dialog', async ({ pag
 
   await card.getByRole('button', { name: /^Delete / }).click();
   await expect(card.getByRole('button', { name: /^Confirm delete / })).toBeVisible();
-  await expect(card.getByRole('button', { name: /^Open / })).toHaveCount(0);
+  // The preview cannot open the image while a delete is armed.
+  await expect(card.getByRole('button', { name: /^Open / })).toBeDisabled();
   await card.getByRole('button', { name: /^Cancel delete / }).click();
   await expect(card.getByRole('button', { name: /^Delete / })).toBeVisible();
-  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Open / })).toBeEnabled();
   expect(await documentExists(page, 'default.srfn')).toBe(true);
 
   // The inline confirmation opens the modal; nothing is deleted until the
@@ -244,7 +252,7 @@ test('deleting an image needs an inline confirmation and a dialog', async ({ pag
 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Open / })).toBeEnabled();
   expect(await documentExists(page, 'default.srfn')).toBe(true);
 
   await card.getByRole('button', { name: /^Delete / }).click();
@@ -271,7 +279,7 @@ test('escaping the delete dialog cancels the deletion', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   await expect(dialog).toHaveCount(0);
-  await expect(card.getByRole('button', { name: /^Open / })).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Open / })).toBeEnabled();
   expect(await documentExists(page, 'default.srfn')).toBe(true);
 });
 

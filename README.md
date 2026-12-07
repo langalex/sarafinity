@@ -17,8 +17,8 @@ The architecture the code implements today: [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 The app keeps several drawings. **Images** (top-right of the canvas) opens a
 gallery of previews, ordered by the most recently opened, with each image's
-creation and last-access date. **Open** loads one; **New image** starts a blank
-one. Deleting asks for a second press before the file is removed.
+creation and last-access date. Tap or click an image to open it; **New image**
+starts a blank one. Deleting asks for a second press before the file is removed.
 
 The first image on a device is the legacy `default.srfn`. Later images use a
 ULID file name. The `.srfn` artwork is the source of truth; the gallery's

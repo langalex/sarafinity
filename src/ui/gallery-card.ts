@@ -1,5 +1,5 @@
 /**
- * One gallery card: preview, dates, open, and the two-step delete.
+ * One gallery card: preview (the open target), dates, and the two-step delete.
  *
  * The card owns only its local confirmation state. Deletion itself goes through
  * the controller, which is the only place that touches storage.
@@ -23,7 +23,8 @@ export function createGalleryCard(
   article.className = 'gallery-card';
   article.dataset['documentId'] = card.id;
 
-  article.append(createPreview(card));
+  const preview = createPreviewButton(card, options);
+  article.append(preview);
 
   const meta = document.createElement('div');
   meta.className = 'gallery-meta';
@@ -43,10 +44,10 @@ export function createGalleryCard(
   deleteButton.textContent = 'Delete';
   deleteButton.setAttribute('aria-label', `Delete ${describe(card)}`);
   deleteButton.addEventListener('click', () => {
-    showConfirmation({ actions, card, options, deleteButton });
+    showConfirmation({ actions, card, options, deleteButton, preview });
   });
 
-  actions.append(createOpenButton(card, options), deleteButton);
+  actions.append(deleteButton);
   article.append(meta, actions);
   return article;
 }
@@ -64,11 +65,34 @@ function createDateLine(
   return line;
 }
 
-/** The preview image, or a labelled placeholder when none has been captured. */ function createPreview(
+/**
+ * The preview is the open control: tapping or clicking it opens the image.
+ *
+ * It is a real `<button>` rather than a click handler on the `<article>` so
+ * keyboard and screen-reader users get the same affordance as a pointer, and
+ * so the Delete button stays an independent target.
+ */
+function createPreviewButton(
   card: GalleryCardView,
-): HTMLElement {
+  options: GalleryScreenOptions,
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'gallery-preview-button';
+  button.setAttribute('aria-label', `Open ${describe(card)}`);
+  button.append(createPreview(card));
+  button.addEventListener('click', () => {
+    options.onOpen(card.id);
+  });
+  return button;
+}
+
+/** The preview image, or a labelled placeholder when none has been captured. */
+function createPreview(card: GalleryCardView): HTMLElement {
   if (card.previewDataUrl === null) {
-    const placeholder = document.createElement('div');
+    // A span, not a div: the preview lives inside a <button>, whose content
+    // model is phrasing content.
+    const placeholder = document.createElement('span');
     placeholder.className = 'gallery-preview-empty';
     placeholder.textContent = 'No preview yet';
     return placeholder;
@@ -78,19 +102,6 @@ function createDateLine(
   image.src = card.previewDataUrl;
   image.alt = `Preview of the image created ${card.createdLabel}, last opened ${card.lastAccessedLabel}`;
   return image;
-}
-
-/** The Open button, with a name that distinguishes images without a title. */
-function createOpenButton(card: GalleryCardView, options: GalleryScreenOptions): HTMLButtonElement {
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'gallery-open';
-  open.textContent = 'Open';
-  open.setAttribute('aria-label', `Open ${describe(card)}`);
-  open.addEventListener('click', () => {
-    options.onOpen(card.id);
-  });
-  return open;
 }
 
 /** Both dates, so controls stay distinguishable now that images have no title. */
@@ -104,12 +115,13 @@ interface ConfirmationOptions {
   readonly card: GalleryCardView;
   readonly options: GalleryScreenOptions;
   readonly deleteButton: HTMLButtonElement;
+  readonly preview: HTMLButtonElement;
 }
 
 /** Replaces the card's actions with an explicit confirmation pair. */
 function showConfirmation(context: ConfirmationOptions): void {
-  const { actions, card, options, deleteButton } = context;
-  const open = createOpenButton(card, options);
+  const { actions, card, options, deleteButton, preview } = context;
+  preview.disabled = true;
 
   const confirm = document.createElement('button');
   confirm.type = 'button';
@@ -130,8 +142,7 @@ function showConfirmation(context: ConfirmationOptions): void {
         options.onDelete(card.id);
         return;
       }
-      actions.replaceChildren(open, deleteButton);
-      deleteButton.focus();
+      restoreActions({ actions, deleteButton, preview });
     });
   });
 
@@ -141,12 +152,19 @@ function showConfirmation(context: ConfirmationOptions): void {
   cancel.textContent = 'Cancel';
   cancel.setAttribute('aria-label', `Cancel delete ${describe(card)}`);
   cancel.addEventListener('click', () => {
-    actions.replaceChildren(open, deleteButton);
-    deleteButton.focus();
+    restoreActions({ actions, deleteButton, preview });
   });
 
-  // Open is removed while the confirmation is armed: the only available
+  // The preview is disabled while the confirmation is armed: the only available
   // actions are the destructive one and its escape hatch.
   actions.replaceChildren(confirm, cancel);
   confirm.focus();
+}
+
+/** Returns the card to its resting state after a cancelled deletion. */
+function restoreActions(context: Omit<ConfirmationOptions, 'card' | 'options'>): void {
+  const { actions, deleteButton, preview } = context;
+  preview.disabled = false;
+  actions.replaceChildren(deleteButton);
+  deleteButton.focus();
 }
