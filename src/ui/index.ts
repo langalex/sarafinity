@@ -58,3 +58,11 @@ export {
   type GalleryButtonHandle,
   type GalleryButtonOptions,
 } from './gallery-button.ts';
+export {
+  mountInstallHint,
+  readInstallHintEnvironment,
+  shouldShowInstallHint,
+  type InstallHintEnvironment,
+  type InstallHintHandle,
+  type InstallHintOptions,
+} from './install-hint.ts';

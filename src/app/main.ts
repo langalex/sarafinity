@@ -46,6 +46,11 @@ import {
 import { createDrawingApp } from './drawing-app.ts';
 import { createGalleryApp } from './gallery-app.ts';
 import { preventBrowserZoom } from './zoom-guard.ts';
+import {
+  mountInstallHint,
+  readInstallHintEnvironment,
+  shouldShowInstallHint,
+} from '../ui/index.ts';
 
 /** Tile cache budget: plan §5.3 default, to be validated against M0-7's ceiling. */
 const TILE_CACHE_BYTES = 64 * 1024 * 1024;
@@ -102,10 +107,12 @@ export function boot(): () => void {
   // reachable without it (plan §8.1, §8.3).
   const detachZoomGuard = preventBrowserZoom();
   const params = new URLSearchParams(location.search);
+  const detachInstallHint = mountIosInstallHint(params);
   if (params.get('view') === 'gallery') {
     const gallery = createGalleryApp({ root });
     return () => {
       detachZoomGuard();
+      detachInstallHint();
       gallery.dispose();
     };
   }
@@ -127,6 +134,7 @@ export function boot(): () => void {
   return () => {
     detachZoomGuard();
     detachHudToggle();
+    detachInstallHint();
     app.input.dispose();
     app.detachUi();
     app.detachResize();
@@ -134,6 +142,27 @@ export function boot(): () => void {
     app.cache.clear();
     app.hud.dispose();
     app.renderer.dispose();
+  };
+}
+
+/**
+ * Mounts the Home-Screen hint when the browser is iOS Safari and the app is not
+ * already installed.
+ *
+ * Mounted into `document.body`, not the route's root: both routes replace their
+ * root's children when they mount, which would erase the hint before first paint.
+ * The bench route is a developer diagnostic, not the product, so it opts out.
+ *
+ * @param params - The boot URL, checked for bench mode.
+ * @returns A detach function; a no-op when the hint does not apply.
+ */
+function mountIosInstallHint(params: URLSearchParams): () => void {
+  if (params.get('mode') === 'bench' || !shouldShowInstallHint(readInstallHintEnvironment())) {
+    return () => undefined;
+  }
+  const hint = mountInstallHint({ parent: document.body });
+  return () => {
+    hint.dispose();
   };
 }
 
