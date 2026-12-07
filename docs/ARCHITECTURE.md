@@ -34,7 +34,7 @@ bench, and:
   cached ancestors, lazy elsewhere.
 - **`src/ui/`** — the colour tray (M2-11): the fixed palette as real buttons that
   write the active tool's colour through `tool-settings`; the gallery screen and
-  its Images button (ADR 0018).
+  its Images button (ADR 0018); and the iOS Add to Home Screen hint (ADR 0024).
 - **ADR 0007** — the document canvas is paper white, so the plan's default black
   ink is visible on first launch.
 - **`src/persist/`** — the `.srfn` container codec (header, footer, manifest,
@@ -407,6 +407,7 @@ The pieces and their responsibilities:
 | `gallery-button.ts` | the always-visible 48 pt Images button in the drawing chrome |
 | `gallery-screen.ts`, `gallery-card.ts` | the gallery route's DOM: header, status, card grid, dates, Open/New, and the card-local two-step delete |
 | `gallery-types.ts` | the gallery's view models and callbacks, shared by screen and cards |
+| `install-hint.ts` | the dismissible Add to Home Screen note: iOS-Safari detection, standalone exclusion, and the plain-DOM banner (ADR 0024) |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
 it is static chrome, not reactive scene state, and keeping it out of any framework

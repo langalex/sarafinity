@@ -6,6 +6,11 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
+    <!-- iOS opens a Home-Screen launch in standalone mode only when this legacy
+         flag (or a manifest with display:standalone) is present. The install
+         hint relies on that mode to know it should not appear again; the full
+         manifest is M5-11. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Sarafinity</title>
     <style>
       /* Pinch-zoom must never crop the fixed-position chrome. `pan-x pan-y`

@@ -25,6 +25,17 @@ ULID file name. The `.srfn` artwork is the source of truth; the gallery's
 `catalog.json` only holds dates and previews, so losing it costs
 metadata rather than drawings (ADR 0018).
 
+## Installing on an iPad
+
+Safari has no install prompt on iPadOS. The first time the app opens there, a
+dismissible hint explains the route: **Share → Add to Home Screen**. Once added,
+the app launches from its own Home Screen icon, and the hint does not appear
+again — the app detects standalone mode rather than relying on a stored flag
+(ADR 0024).
+
+The hint appears only in iOS Safari. Chrome, Firefox, Edge, and in-app browsers
+on iOS cannot add a site to the Home Screen, so they are left alone.
+
 ## The performance HUD
 
 The HUD is a debug overlay showing the frame budget derived from the measured
