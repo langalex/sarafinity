@@ -65,8 +65,9 @@ It persists per tool (M2-14). There is no
 opacity slider: the preset sets opacity (ADR 0013). "Erase all" and the perf HUD
 are hidden until a triple-tap reveals both (ADR 0014). The **Images** button
 top-right opens the gallery: previews with creation and last-access dates, sorted
-by last access, with Open, New image, and a two-step Delete. `?mode=bench` keeps
-the M1 synthetic-document bench for measuring composite cost.
+by last access; tapping an image opens it, alongside New image and a two-step
+Delete. `?mode=bench` keeps the M1 synthetic-document bench for measuring
+composite cost.
 
 **Persistence:** on boot the app opens the most recently accessed `.srfn`
 document in OPFS, or creates the legacy first one, and attaches autosave. Every
@@ -405,7 +406,7 @@ The pieces and their responsibilities:
 | `history-bar.ts` | the undo/redo buttons (M5-8, available from M2) |
 | `erase-all-button.ts` | the 48 pt "Erase all" button: one tap clears the drawing as one undo entry, disabled when empty; hidden until the triple-tap reveals it (ADR 0011, ADR 0014) |
 | `gallery-button.ts` | the always-visible 48 pt Images button in the drawing chrome |
-| `gallery-screen.ts`, `gallery-card.ts` | the gallery route's DOM: header, status, card grid, dates, Open/New, and the card-local two-step delete |
+| `gallery-screen.ts`, `gallery-card.ts` | the gallery route's DOM: header, status, card grid, dates, the preview as the open control, New, and the card-local two-step delete |
 | `gallery-types.ts` | the gallery's view models and callbacks, shared by screen and cards |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
@@ -530,8 +531,8 @@ showing everything it contains rather than a blank origin. Delete removes the
 file first and the row second. The
 card asks for a second press, then re-asks in a modal `<dialog>`; only that
 dialog's **Delete image** button removes anything. While the inline confirmation
-is armed, only **Delete?** and **Cancel** are shown, so Open cannot be hit by
-mistake.
+is armed, the preview is disabled and only **Delete?** and **Cancel** are shown,
+so the image cannot be opened by mistake.
 
 Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
 for boot, flushes the journal, checks the service's `lastError` (a failed append

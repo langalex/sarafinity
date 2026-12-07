@@ -78,6 +78,23 @@ export const GALLERY_CSS = `
   overflow: hidden;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
+.gallery-preview-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: #FFFFFF;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: pan-x pan-y;
+}
+.gallery-preview-button:not(:disabled):hover {
+  background: #FAF8F3;
+}
+.gallery-preview-button:disabled {
+  cursor: default;
+}
 .gallery-preview {
   display: block;
   width: 100%;
@@ -123,11 +140,6 @@ export const GALLERY_CSS = `
   font: inherit;
   cursor: pointer;
   touch-action: pan-x pan-y;
-}
-.gallery-actions .gallery-open {
-  flex: 1;
-  background: #EFEAE0;
-  font-weight: 600;
 }
 .gallery-actions .gallery-delete {
   color: #9B1C1C;
