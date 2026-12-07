@@ -23,8 +23,6 @@
  * API answers it — but it is confined to one small predicate.
  */
 
-import { PALETTE_SWATCH_RING_HEX, TRAY_BACKGROUND_HEX } from '../tool-settings/index.ts';
-
 /** The heading, also the note's accessible label. */
 const INSTALL_HINT_TITLE = 'Add Sarafinity to your Home Screen';
 
@@ -63,6 +61,14 @@ const SAFARI_TOKEN = /Safari\//;
 const OTHER_IOS_BROWSER_TOKEN = /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//;
 const STANDALONE_QUERY = '(display-mode: standalone)';
 
+/**
+ * A light panel with dark ink, deliberately the inverse of the app's dark chrome.
+ * White matches the paper canvas, so the hint reads as a note on the page; the ink
+ * matches the palette's Black so the copy is the same weight as drawn text.
+ */
+const PANEL_BACKGROUND_HEX = '#FFFFFF';
+const PANEL_INK_HEX = '#1A1A1A';
+
 /** Injected once; scoped by class name so it cannot restyle the app. */
 const HINT_CSS = `
 .install-hint {
@@ -77,12 +83,12 @@ const HINT_CSS = `
   width: min(420px, calc(100vw - 32px));
   box-sizing: border-box;
   padding: 16px 16px 16px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(0, 0, 0, 0.14);
   border-radius: 16px;
-  background: ${TRAY_BACKGROUND_HEX};
-  color: ${PALETTE_SWATCH_RING_HEX};
+  background: ${PANEL_BACKGROUND_HEX};
+  color: ${PANEL_INK_HEX};
   font: 15px/1.4 system-ui, -apple-system, sans-serif;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
   touch-action: pan-x pan-y;
 }
 .install-hint-text {
@@ -101,7 +107,7 @@ const HINT_CSS = `
   min-width: 48px;
   min-height: 48px;
   padding: 0 14px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(0, 0, 0, 0.24);
   border-radius: 12px;
   background: transparent;
   color: inherit;
@@ -111,7 +117,7 @@ const HINT_CSS = `
   touch-action: pan-x pan-y;
 }
 .install-hint-dismiss:focus-visible {
-  outline: 3px solid ${PALETTE_SWATCH_RING_HEX};
+  outline: 2px solid ${PANEL_INK_HEX};
   outline-offset: 2px;
 }
 `;

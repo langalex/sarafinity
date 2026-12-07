@@ -37,6 +37,19 @@ test.describe('in iOS Safari', () => {
     await expect(hint).toHaveCount(0);
   });
 
+  test('paints dark text on a light panel, distinct from the dark app chrome', async ({ page }) => {
+    await page.goto('/');
+    const hint = page.getByRole('note', { name: HINT_TITLE });
+    await expect(hint).toBeVisible();
+
+    const colors = await hint.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, text: style.color };
+    });
+    expect(colors.background).toBe('rgb(255, 255, 255)');
+    expect(colors.text).toBe('rgb(26, 26, 26)');
+  });
+
   test('stays hidden when the app was launched from the Home Screen', async ({ page }) => {
     // iOS reports an installed web app through the non-standard
     // `navigator.standalone`, which is what the hint checks.
