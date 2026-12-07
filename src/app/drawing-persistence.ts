@@ -61,6 +61,15 @@ export interface AttachDrawingPersistenceOptions {
   readonly io?: IoClient;
   /** Overrides canvas rendering; a node test has no 2D context. */
   readonly renderPreview?: PreviewRenderer;
+  /**
+   * Called once the document is loaded, before its tiles are queued.
+   *
+   * The app uses this to fit the viewport to the opened drawing. It runs after
+   * the loaded strokes are in the live store (so their bounds are known) and
+   * before {@link PersistenceScene.invalidateWorld} picks an LOD, so the tiles
+   * that get queued match the camera the user will see.
+   */
+  readonly onLoaded?: (scene: PersistenceScene) => void;
   /** Monotonic clock for the persistence debounce; not a date. */
   readonly now?: () => number;
   /** Wall-clock epoch milliseconds for catalog dates. */
@@ -145,7 +154,7 @@ async function flushForGallery(booted: BootedDocument): Promise<boolean> {
   } catch (error) {
     // The service already recorded the failure for the save indicator; the
     // gallery only needs to know the save did not land.
-    void error;
+    error;
     return false;
   }
   return booted.persistence.lastError() === undefined;
@@ -236,6 +245,10 @@ function startBoot(
       // Loaded strokes are new scene content the commit path never saw: queue the
       // tiles they occupy (and the ancestors a fallback may composite), or the
       // screen stays blank despite a populated store.
+      //
+      // The app's hook runs first so it can fit the viewport; invalidation then
+      // queues tiles at the fitted camera's LOD rather than the boot camera's.
+      options.onLoaded?.(drawing);
       drawing.invalidateWorld(dirtyWorld);
     },
   })

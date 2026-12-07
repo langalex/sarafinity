@@ -864,7 +864,7 @@ Goal: de-risk the assumptions that can invalidate the architecture. No polish; t
 
 Goal: buttery pan/zoom over an empty canvas, then over a synthetic document. No drawing tools yet.
 
-- [x] M1-1 Camera: center/zoom state, screen↔world transforms, clamping (A5), zoom-to-cursor, fit-to-content; unit tests including a 1e6-coordinate precision test. *(fit-to-content is implemented and tested but not wired to a UI action; fitting a whole document at boot renders sub-pixel strokes.)*
+- [x] M1-1 Camera: center/zoom state, screen↔world transforms, clamping (A5), zoom-to-cursor, fit-to-content; unit tests including a 1e6-coordinate precision test. *(fit-to-content is implemented and tested and now frames a document when it opens (`app/open-view.ts`). The synthetic bench still keeps the boot camera at zoom 1, because fitting 2000 strokes into one viewport makes them sub-pixel. There is no dedicated fit-to-content UI action yet.)*
 - [x] M1-2 Single rAF scheduler with `RequestFrame()` wake discipline; stop when idle; frame budget from refresh rate; HUD (frame times p50/p95, tile stats). *Idle-stop asserted in `tests/e2e/idle.spec.ts` against real rAF.*
 - [~] M1-3 Touch gestures: one-finger pan (Hand tool), two-finger pan/pinch with focal anchoring, cancellation; pointer capture; `touch-action:none`. **Inertia is not implemented.** Pinch, focal anchoring, cancellation, and hover-vs-press are unit-tested; two-finger pan and pinch are covered end to end with real CDP multi-touch (`tests/e2e/gestures.spec.ts`); nothing has run on hardware.
 - [~] M1-4 Mouse/trackpad: wheel pan, ctrl+wheel zoom, keyboard. **Space-drag is not implemented.** Wheel, ctrl+wheel and keyboard (arrows, `+`/`-`, `0`) are done and covered by unit + e2e tests.

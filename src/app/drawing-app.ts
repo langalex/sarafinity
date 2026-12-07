@@ -55,8 +55,13 @@ import {
   type AppState,
 } from './app-boot.ts';
 import { createDrawingSession, type DrawingSession } from './drawing.ts';
-import { attachDrawingPersistence, type DrawingPersistenceHandle } from './drawing-persistence.ts';
+import {
+  attachDrawingPersistence,
+  type DrawingPersistenceHandle,
+  type PersistenceScene,
+} from './drawing-persistence.ts';
 import { createFrameBody } from './frame.ts';
+import { fitOpenView } from './open-view.ts';
 import type { DebugChrome } from './debug-chrome.ts';
 import type { App } from './main.ts';
 
@@ -92,6 +97,7 @@ export function createDrawingApp(pieces: AppPieces, route: DrawingRoute = {}): A
   const persistence = attachDrawingPersistence({
     drawing,
     scheduler,
+    onLoaded: createOpenViewHook(state, drawing),
     ...(route.requestedDocumentId === undefined
       ? {}
       : { requestedDocumentId: route.requestedDocumentId }),
@@ -126,6 +132,29 @@ export function createDrawingApp(pieces: AppPieces, route: DrawingRoute = {}): A
       // A dpr change moves the ideal LOD, so every visible tile is stale.
       scheduler.requestFrame();
     }, scheduler),
+  };
+}
+
+/**
+ * Frames an opened drawing in the viewport, the way the gallery preview does.
+ *
+ * Without this, an image made far from the origin opens on a blank canvas until
+ * the user goes looking for it. A stroke already in progress owns the camera
+ * until it lifts: moving it now would make the pen jump.
+ *
+ * @param state - The live app state whose camera is replaced.
+ * @param drawing - The session, for its in-progress test and content bounds.
+ * @returns A hook for the persistence load event.
+ */
+function createOpenViewHook(
+  state: AppState,
+  drawing: DrawingSession,
+): (scene: PersistenceScene) => void {
+  return (scene) => {
+    if (drawing.isDrawing()) {
+      return;
+    }
+    fitOpenView(state, scene.store.contentBounds());
   };
 }
 

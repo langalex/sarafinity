@@ -100,6 +100,7 @@ index.html
        ├─ src/app/document-boot.ts  pick a document: route id, last access, or first
        ├─ src/app/document-session.ts  open/create + autosave for one file
        ├─ src/app/drawing-persistence.ts  lifecycle flush + gallery preview capture
+       ├─ src/app/open-view.ts  frames a loaded drawing in the viewport
        ├─ src/app/gallery-app.ts  the gallery route: catalog, cards, delete, new
        ├─ src/app/debug-chrome.ts  shared visibility of the HUD + Erase all (ADR 0014)
        ├─ src/app/erase-all.ts  whole-drawing clear as one undo entry (ADR 0011)
@@ -158,9 +159,12 @@ path while the ops stay individually testable.
   pixels; device-pixel density is applied once at composite time.
 - **`zoomToCursor` derives the new center** so the world point under the cursor
   is invariant. The tests assert exactly that at a far world coordinate.
-- `fitToContent` is implemented and tested but **not used at boot**: fitting a
-  whole document makes strokes sub-pixel, which reads as a blank canvas. It is
-  for a future UI action.
+- `fitToContent` frames an opened drawing. `app/open-view.ts` calls it from the
+  persistence load hook, so an image opens showing all of its content with the
+  same margin the gallery preview uses, instead of the boot camera's origin. An
+  empty drawing is left at the origin at zoom 1. It is deliberately **not** used
+  for the synthetic bench document, where fitting 2000 strokes into one viewport
+  makes them sub-pixel and benches nothing.
 
 ### `src/render/` — the tile pipeline
 
@@ -520,7 +524,10 @@ formatted by `app/gallery-view.ts` with the browser's `Intl.DateTimeFormat`, so
 they follow the device locale and time zone; each label is a `<time datetime>`
 element carrying the machine-readable instant. Opening a card is a navigation to
 `?doc=<id>`; "New image" navigates to `?doc=<ulid>&new=1` rather than writing a
-file from the gallery. Delete removes the file first and the row second. The
+file from the gallery. When a document finishes loading, `app/open-view.ts` fits
+the camera to its content bounds before tiles are queued, so an image opens
+showing everything it contains rather than a blank origin. Delete removes the
+file first and the row second. The
 card asks for a second press, then re-asks in a modal `<dialog>`; only that
 dialog's **Delete image** button removes anything. While the inline confirmation
 is armed, only **Delete?** and **Cancel** are shown, so Open cannot be hit by

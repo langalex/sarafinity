@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { attachDrawingPersistence } from './drawing-persistence.ts';
+import { fitOpenView } from './open-view.ts';
+import { worldToScreen } from '../camera/index.ts';
+import type { AppState } from './app-boot.ts';
 import {
   DEFAULT_STYLE_ID,
   SceneStore,
@@ -158,6 +161,17 @@ async function seedDocument(io: MemoryIo, id: string): Promise<void> {
   await new DocumentCatalog({ io, now: () => 1 }).create({ id, name, createdAtMs: 1 });
 }
 
+/** Creates a document holding one stroke with the given footprint. */
+async function seedDocumentWithStroke(io: MemoryIo, id: string, bbox: WorldRect): Promise<void> {
+  const store = new SceneStore();
+  const styles = new StyleTable();
+  styles.intern(STYLE);
+  store.add({ ...stroke(`${id}-stroke`), bbox });
+  const name = `${id}.srfn`;
+  await DocumentStore.create({ io, documentId: id, name, store, styles });
+  await new DocumentCatalog({ io, now: () => 1 }).create({ id, name, createdAtMs: 1 });
+}
+
 function readCatalog(io: MemoryIo) {
   const bytes = io.files.get(CATALOG_FILE_NAME);
   if (bytes === undefined) {
@@ -272,6 +286,57 @@ describe('attachDrawingPersistence', () => {
     await handle.prepareForGallery();
 
     expect(drawing.invalidated).toHaveLength(1);
+    handle.dispose();
+  });
+
+  it('fits the open view to loaded content before queuing its tiles', async () => {
+    const io = new MemoryIo();
+    const content: WorldRect = {
+      minXWorld: 4000,
+      minYWorld: 2000,
+      maxXWorld: 6000,
+      maxYWorld: 4000,
+    };
+    await seedDocumentWithStroke(io, 'doc-a', content);
+    const drawing = scene();
+    const state: AppState = {
+      camera: {
+        centerWorldX: 0,
+        centerWorldY: 0,
+        zoom: 1,
+        viewportWidthPx: 1000,
+        viewportHeightPx: 800,
+        dpr: 2,
+      },
+    };
+    const zoomsAtInvalidation: number[] = [];
+    const invalidate = drawing.invalidateWorld.bind(drawing);
+    drawing.invalidateWorld = (rect) => {
+      zoomsAtInvalidation.push(state.camera.zoom);
+      invalidate(rect);
+    };
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => 0,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+      onLoaded: (scene) => {
+        fitOpenView(state, scene.store.contentBounds());
+      },
+    });
+
+    await handle.prepareForGallery();
+
+    // The hook ran after the strokes reached the scene, so bounds were known,
+    // and before invalidation, so the queued LOD matches the fitted camera.
+    const topLeft = worldToScreen(state.camera, content.minXWorld, content.minYWorld);
+    expect(topLeft.xPx).toBeGreaterThan(0);
+    expect(topLeft.yPx).toBeGreaterThan(0);
+    expect(zoomsAtInvalidation).toEqual([state.camera.zoom]);
     handle.dispose();
   });
 
