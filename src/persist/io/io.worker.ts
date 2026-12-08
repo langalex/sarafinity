@@ -73,17 +73,29 @@ scope.addEventListener('message', (event: MessageEvent<unknown>) => {
     scope.postMessage({ id: -1, response });
     return;
   }
-  void handleIoRequestWithStore(sharedEnvironment, sharedStore, envelope.request).then(
-    (response) => {
-      // Every reply carries the request id, or the client cannot pair it.
-      const wire = { id: envelope.id, response };
-      // Transfer a read's buffer instead of copying it; it is the only response
-      // that owns a large buffer.
-      if (response.ok && response.result.kind === 'read') {
-        scope.postMessage(wire, [response.result.bytes]);
-        return;
-      }
-      scope.postMessage(wire);
-    },
-  );
+  void handleIoRequestWithStore(sharedEnvironment, sharedStore, envelope.request)
+    .then((response) => {
+      postResponse(envelope.id, response);
+    })
+    .catch((error: unknown) => {
+      // A throw here (a platform failure the handler did not convert, or a
+      // clone error before the reply) must still answer the request: the client
+      // has no timeout and would wait for this id forever.
+      postResponse(envelope.id, ioErr('STORAGE_IO_FAILED', messageOf(error)));
+    });
 });
+
+/** Posts one reply, transferring a read's buffer instead of copying it. */
+function postResponse(id: number, response: IoResponse): void {
+  const wire = { id, response };
+  if (response.ok && response.result.kind === 'read') {
+    scope.postMessage(wire, [response.result.bytes]);
+    return;
+  }
+  scope.postMessage(wire);
+}
+
+/** A short message for an unexpected rejection; no stack crosses the boundary. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : 'I/O request failed';
+}

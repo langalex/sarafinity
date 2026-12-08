@@ -106,13 +106,19 @@ export class PersistenceService {
    * @returns The number of writes started: 0 or 1.
    */
   poll(): number {
-    if (this.inFlight || this.journal.isEmpty() || this.lastEditAtMs === undefined) {
+    if (
+      this.inFlightPromise !== undefined ||
+      this.journal.isEmpty() ||
+      this.lastEditAtMs === undefined
+    ) {
       return 0;
     }
     if (this.now() - this.lastEditAtMs < this.debounceMs) {
       return 0;
     }
-    this.inFlightPromise = this.startWrite();
+    // `poll` cannot await I/O without blocking the frame; the write records its
+    // own failure on `lastError` for the save indicator and the next flush.
+    void this.beginWrite();
     return 1;
   }
 
@@ -157,18 +163,38 @@ export class PersistenceService {
   }
 
   /**
-   * Writes immediately, ignoring the debounce.
+   * Writes everything buffered, ignoring the debounce.
    *
-   * Used on `visibilitychange → hidden` and `pagehide` (plan §9.8), and by a
-   * test. Awaiting it is safe: it performs no work beyond the sink's promise.
+   * Used on `visibilitychange → hidden` and `pagehide` (plan §9.8), by the
+   * gallery hand-off, and by a test. A call that arrives while a write is
+   * already running waits for that write rather than returning: the journal is
+   * drained by the snapshot, so returning early would claim durability the file
+   * does not have yet. Edits recorded during that write are flushed next, so a
+   * resolved promise means the buffer was empty when it was last checked. A
+   * failed write stops the loop after restoring its records; the error is on
+   * {@link lastError} for the save indicator, and the next flush or debounced
+   * poll is the retry.
    *
-   * @returns A promise that settles when the write is done or has failed.
+   * @returns A promise that settles when the buffered writes are done or one has
+   *   failed.
    */
   async flush(): Promise<void> {
-    if (this.journal.isEmpty()) {
-      return;
+    for (;;) {
+      const running = this.inFlightPromise;
+      if (running !== undefined) {
+        await running;
+      } else {
+        if (this.journal.isEmpty()) {
+          return;
+        }
+        await this.beginWrite();
+      }
+      // A failure has already restored its records to the buffer. Retrying here
+      // would spin on a full disk; the next flush or debounced poll is the retry.
+      if (this.lastErrorValue !== undefined) {
+        return;
+      }
     }
-    await this.startWrite();
   }
 
   /** True while a write is outstanding; the frame body can skip polling. */
@@ -257,6 +283,29 @@ export class PersistenceService {
   }
 
   /**
+   * Starts one write and publishes it as the current in-flight work.
+   *
+   * Every write goes through here so `poll` and `flush` share one promise: a
+   * second caller joins the running write instead of taking a fresh snapshot of
+   * a drained buffer. The outer `finally` clears the pointer only when it still
+   * refers to this write, so a later write can never be hidden by an earlier
+   * one finishing.
+   */
+  private beginWrite(): Promise<void> {
+    const running = this.inFlightPromise;
+    if (running !== undefined) {
+      return running;
+    }
+    const write = this.startWrite().finally(() => {
+      if (this.inFlightPromise === write) {
+        this.inFlightPromise = undefined;
+      }
+    });
+    this.inFlightPromise = write;
+    return write;
+  }
+
+  /**
    * Takes the pending bytes and writes them.
    *
    * On failure the records are put back, so nothing is lost; the persisted LSN
@@ -278,7 +327,12 @@ export class PersistenceService {
         journalLsn: snapshot.journalLsn,
       });
       this.durableLsn = snapshot.journalLsn;
-      this.lastEditAtMs = undefined;
+      // Only this write's edits are durable. If another edit arrived while the
+      // sink was pending, the buffer is non-empty and its timestamp must stay,
+      // or `poll` would never see it as due.
+      if (this.journal.isEmpty()) {
+        this.lastEditAtMs = undefined;
+      }
       this.lastErrorValue = undefined;
     } catch (error) {
       // The buffer was drained by `take`; put the same records back so the next
@@ -287,7 +341,6 @@ export class PersistenceService {
       this.lastErrorValue = error instanceof Error ? error.message : String(error);
     } finally {
       this.inFlight = false;
-      this.inFlightPromise = undefined;
     }
   }
 }

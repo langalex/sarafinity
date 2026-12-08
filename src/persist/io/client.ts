@@ -22,11 +22,14 @@ import {
   type IoResponse,
 } from './protocol.ts';
 
+/** The worker events the client has to observe for its lifetime. */
+type WorkerEventType = 'message' | 'error' | 'messageerror';
+
 /** The slice of `Worker` this client needs. */
 export interface WorkerLike {
   postMessage(message: unknown): void;
-  addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
-  removeEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
+  addEventListener(type: WorkerEventType, listener: (event: Event) => void): void;
+  removeEventListener(type: WorkerEventType, listener: (event: Event) => void): void;
   terminate(): void;
 }
 
@@ -109,55 +112,121 @@ interface Transport {
   dispose(): void;
 }
 
-/** Builds the pending-request map and message listener. */
-function createTransport(worker: WorkerLike): Transport {
-  let nextId = 1;
-  const pending = new Map<
-    number,
-    {
-      readonly resolve: (response: IoResponse) => void;
-      readonly reject: (error: StorageAccessError) => void;
-    }
-  >();
+/** One request waiting for its reply. */
+interface PendingRequest {
+  readonly resolve: (response: IoResponse) => void;
+  readonly reject: (error: StorageAccessError) => void;
+}
 
-  const listener = (event: MessageEvent<unknown>): void => {
-    const reply = parseWireResponse(event.data);
-    if (reply === undefined) {
-      // A reply with no id cannot be routed; dropping it is the only safe move.
-      // The request it belonged to stays pending rather than resolving wrongly.
-      return;
-    }
-    const awaiting = pending.get(reply.id);
-    if (awaiting === undefined) {
-      return;
-    }
-    pending.delete(reply.id);
-    awaiting.resolve(reply.response);
-  };
-  worker.addEventListener('message', listener);
+/** The transport's mutable state, passed to the helpers below. */
+interface TransportState {
+  readonly worker: WorkerLike;
+  readonly pending: Map<number, PendingRequest>;
+  /** Set once the worker has crashed or the client has been disposed. */
+  dead: boolean;
+  nextId: number;
+}
+
+/** Two listeners rather than one, because each has a different event shape. */
+type WorkerListeners = readonly [message: (event: Event) => void, failure: () => void];
+
+/** Builds the pending-request map and listeners. */
+function createTransport(worker: WorkerLike): Transport {
+  const state: TransportState = { worker, pending: new Map(), dead: false, nextId: 1 };
+  const onMessage = (event: Event): void => receiveReply(state, event);
+  // A worker that fails to start, throws at the top level, or dies mid-request
+  // never answers. Without these listeners every pending promise — including
+  // boot and the gallery hand-off — waits forever.
+  const onWorkerFailure = (): void => failWorker(state);
+  worker.addEventListener('message', onMessage);
+  worker.addEventListener('error', onWorkerFailure);
+  worker.addEventListener('messageerror', onWorkerFailure);
+  const listeners: WorkerListeners = [onMessage, onWorkerFailure];
 
   return {
-    async request(request) {
-      const id = nextId;
-      nextId += 1;
-      const response = await new Promise<IoResponse>((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        worker.postMessage({ id, request });
-      });
-      if (!response.ok) {
-        throw new StorageAccessError(response.error.code, response.error.detail);
-      }
-      return response;
-    },
-    dispose() {
-      worker.removeEventListener('message', listener);
-      for (const [id, awaiting] of pending) {
-        pending.delete(id);
-        awaiting.reject(new StorageAccessError('STORAGE_IO_FAILED', 'I/O client disposed'));
-      }
-      worker.terminate();
-    },
+    request: (request) => sendRequest(state, request),
+    dispose: () => disposeTransport(state, listeners),
   };
+}
+
+/** Routes one reply to its request, ignoring anything unroutable. */
+function receiveReply(state: TransportState, event: Event): void {
+  const data = 'data' in event ? event.data : undefined;
+  const reply = parseWireResponse(data);
+  if (reply === undefined) {
+    // A reply with no id cannot be routed; dropping it is the only safe move.
+    // The request it belonged to stays pending rather than resolving wrongly.
+    return;
+  }
+  const awaiting = state.pending.get(reply.id);
+  if (awaiting === undefined) {
+    return;
+  }
+  state.pending.delete(reply.id);
+  awaiting.resolve(reply.response);
+}
+
+/** Posts one request and resolves with its successful response. */
+async function sendRequest(
+  state: TransportState,
+  request: IoRequest,
+): Promise<IoResponse & { readonly ok: true }> {
+  if (state.dead) {
+    throw new StorageAccessError('STORAGE_IO_FAILED', 'I/O worker is not running');
+  }
+  const id = state.nextId;
+  state.nextId += 1;
+  const response = await new Promise<IoResponse>((resolve, reject) => {
+    state.pending.set(id, { resolve, reject });
+    try {
+      state.worker.postMessage({ id, request });
+    } catch (error) {
+      // A terminated or unusable worker throws here; fail this request
+      // instead of leaving its pending entry behind.
+      state.pending.delete(id);
+      reject(toStorageError(error));
+    }
+  });
+  if (!response.ok) {
+    throw new StorageAccessError(response.error.code, response.error.detail);
+  }
+  return response;
+}
+
+/** Marks the worker dead and rejects everything waiting on it. */
+function failWorker(state: TransportState): void {
+  if (state.dead) {
+    return;
+  }
+  state.dead = true;
+  rejectPending(state.pending, 'I/O worker failed');
+}
+
+/** Rejects every outstanding request; safe to call more than once. */
+function rejectPending(pending: Map<number, PendingRequest>, detail: string): void {
+  for (const [id, awaiting] of pending) {
+    pending.delete(id);
+    awaiting.reject(new StorageAccessError('STORAGE_IO_FAILED', detail));
+  }
+}
+
+/** Stops listening, fails outstanding requests, and terminates the worker. */
+function disposeTransport(state: TransportState, listeners: WorkerListeners): void {
+  state.dead = true;
+  const [onMessage, onWorkerFailure] = listeners;
+  state.worker.removeEventListener('message', onMessage);
+  state.worker.removeEventListener('error', onWorkerFailure);
+  state.worker.removeEventListener('messageerror', onWorkerFailure);
+  rejectPending(state.pending, 'I/O client disposed');
+  state.worker.terminate();
+}
+
+/** Maps a synchronous `postMessage` failure to the client's one error type. */
+function toStorageError(error: unknown): StorageAccessError {
+  return new StorageAccessError(
+    'STORAGE_IO_FAILED',
+    error instanceof Error ? error.message : 'posting to the I/O worker failed',
+  );
 }
 
 /** Extracts a read's bytes, failing on a mismatched response. */

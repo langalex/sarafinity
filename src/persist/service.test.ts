@@ -37,6 +37,35 @@ class RecordingSink implements PersistenceSink {
   }
 }
 
+/** A sink whose writes stay pending until the test releases them. */
+class GatedSink implements PersistenceSink {
+  readonly writes: SinkWrite[] = [];
+  private readonly gates: Array<{
+    readonly resolve: () => void;
+    readonly reject: (error: Error) => void;
+  }> = [];
+
+  write(write: SinkWrite): Promise<void> {
+    this.writes.push(write);
+    return new Promise((resolve, reject) => {
+      this.gates.push({ resolve, reject });
+    });
+  }
+
+  /** Completes the oldest pending write; `fail` rejects it like a full disk. */
+  releaseNext(outcome: 'ok' | 'fail' = 'ok'): void {
+    const gate = this.gates.shift();
+    if (gate === undefined) {
+      throw new Error('releaseNext called with no pending write');
+    }
+    if (outcome === 'fail') {
+      gate.reject(new Error('disk full'));
+      return;
+    }
+    gate.resolve();
+  }
+}
+
 interface Harness {
   readonly service: PersistenceService;
   readonly sink: RecordingSink;
@@ -130,6 +159,127 @@ describe('PersistenceService flush', () => {
     expect(service.persistedLsn()).toBe(4);
     await service.flush();
     expect(service.persistedLsn()).toBe(5);
+  });
+});
+
+/** Lets every pending microtask run, without a wall-clock wait. */
+async function settleMicrotasks(turns = 8): Promise<void> {
+  for (let turn = 0; turn < turns; turn += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe('PersistenceService overlapping writes', () => {
+  function gatedHarness(): {
+    readonly service: PersistenceService;
+    readonly sink: GatedSink;
+    readonly clock: { nowMs: number };
+  } {
+    const sink = new GatedSink();
+    const clock = { nowMs: 0 };
+    const service = new PersistenceService({
+      sink,
+      journal: new JournalBuffer(0),
+      now: () => clock.nowMs,
+      debounceMs: 500,
+    });
+    return { service, sink, clock };
+  }
+
+  it('waits for the write already in flight instead of resolving early', async () => {
+    const { service, sink, clock } = gatedHarness();
+    service.record({ kind: 'add', object: stroke('a') });
+    clock.nowMs = 600;
+    expect(service.poll()).toBe(1);
+
+    let settled = false;
+    const flushed = service.flush().then(() => {
+      settled = true;
+    });
+    await settleMicrotasks();
+    // The journal is drained by the in-flight write, but the bytes are not
+    // durable yet; a flush that returns here lets the gallery navigate before
+    // the save lands.
+    expect(settled).toBe(false);
+
+    sink.releaseNext();
+    await flushed;
+    expect(settled).toBe(true);
+  });
+
+  it('flushes edits recorded during an in-flight write once it completes', async () => {
+    const { service, sink, clock } = gatedHarness();
+    service.record({ kind: 'add', object: stroke('a') });
+    clock.nowMs = 600;
+    expect(service.poll()).toBe(1);
+    // A second edit lands while the first append is still pending.
+    service.record({ kind: 'add', object: stroke('b') });
+
+    let settled = false;
+    const flushed = service.flush().then(() => {
+      settled = true;
+    });
+    await settleMicrotasks();
+    expect(sink.writes).toHaveLength(1);
+
+    sink.releaseNext();
+    await settleMicrotasks();
+    // The flush must pick up the edit that missed the first snapshot.
+    expect(sink.writes).toHaveLength(2);
+    expect(settled).toBe(false);
+
+    sink.releaseNext();
+    await flushed;
+    expect(service.persistedLsn()).toBe(2);
+  });
+
+  it('polls an edit recorded during an in-flight write once its debounce elapses', async () => {
+    const { service, sink, clock } = gatedHarness();
+    service.record({ kind: 'add', object: stroke('a') });
+    clock.nowMs = 600;
+    expect(service.poll()).toBe(1);
+    service.record({ kind: 'add', object: stroke('b') });
+    sink.releaseNext();
+    await settleMicrotasks();
+
+    // The first write's success must not clear the newer edit's debounce
+    // timestamp, or the buffered edit would wait for an unrelated frame.
+    clock.nowMs = 1200;
+    expect(service.poll()).toBe(1);
+    sink.releaseNext();
+    await settleMicrotasks();
+    expect(service.persistedLsn()).toBe(2);
+  });
+
+  it('does not start a second append when two flushes overlap', async () => {
+    const { service, sink } = gatedHarness();
+    service.record({ kind: 'add', object: stroke('a') });
+
+    const first = service.flush();
+    const second = service.flush();
+    await settleMicrotasks();
+    expect(sink.writes).toHaveLength(1);
+
+    sink.releaseNext();
+    await Promise.all([first, second]);
+    expect(sink.writes).toHaveLength(1);
+    expect(service.persistedLsn()).toBe(1);
+  });
+
+  it('stops retrying after a failed flush instead of spinning', async () => {
+    const { service, sink } = gatedHarness();
+    service.record({ kind: 'add', object: stroke('a') });
+
+    const first = service.flush();
+    await settleMicrotasks();
+    sink.releaseNext('fail');
+    await first;
+    expect(service.lastError()).toBeDefined();
+
+    // The records are back in the buffer for the next explicit flush; a flush
+    // that has just failed must not immediately retry them in a loop.
+    expect(service.isWriting()).toBe(false);
+    expect(sink.writes).toHaveLength(1);
   });
 });
 

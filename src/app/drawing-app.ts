@@ -109,9 +109,7 @@ export function createDrawingApp(pieces: AppPieces, route: DrawingRoute = {}): A
     settings,
     state,
     debugChrome: pieces.debugChrome,
-    onOpenGallery: () => {
-      void openGallery(persistence);
-    },
+    onOpenGallery: createGalleryOpener(persistence),
   });
 
   startFrameLoop({ pieces, drawing, overlayCtx, ensureVisibleTiles, persistence });
@@ -189,16 +187,47 @@ function startFrameLoop(wiring: FrameWiring): void {
 }
 
 /**
+ * Builds the Images handler, which starts the hand-off at most once.
+ *
+ * A second tap while the first flush is in flight must not start a competing
+ * hand-off: both would flush the same journal and release the same files under
+ * each other. The latch lives per app instance, so opening a document later
+ * gets a fresh one.
+ *
+ * @param persistence - The live persistence handle.
+ * @returns An idempotent click handler.
+ */
+function createGalleryOpener(persistence: DrawingPersistenceHandle): () => void {
+  let opening = false;
+  return () => {
+    if (opening) {
+      return;
+    }
+    opening = true;
+    void navigateToGallery(persistence);
+  };
+}
+
+/**
  * Flushes the drawing and navigates to the gallery.
  *
- * The save result chooses the URL: a failed flush opens the gallery with a
+ * The save result chooses the URL: a failed save opens the gallery with a
  * warning, because the alternative — staying on the canvas silently — would hide
- * that the last edit may not reach disk.
+ * that the last edit may not reach disk. Navigation is unconditional even if
+ * the hand-off throws: the gallery is the only way out of this route, and a
+ * button that does nothing is worse than an unsaved-warning banner.
  *
  * @param persistence - The live persistence handle.
  */
-async function openGallery(persistence: DrawingPersistenceHandle): Promise<void> {
-  const saved = await persistence.prepareForGallery();
+async function navigateToGallery(persistence: DrawingPersistenceHandle): Promise<void> {
+  let saved = false;
+  try {
+    saved = await persistence.prepareForGallery();
+  } catch (error) {
+    // `prepareForGallery` is failure-safe by contract; this guard exists so a
+    // future regression cannot strand the user on the drawing route.
+    error;
+  }
   window.location.assign(saved ? '?view=gallery' : '?view=gallery&saveFailed=1');
 }
 

@@ -104,6 +104,8 @@ index.html
        ├─ src/app/open-view.ts  frames a loaded drawing in the viewport
        ├─ src/app/gallery-app.ts  the gallery route: catalog, cards, delete, new
        ├─ src/app/debug-chrome.ts  shared visibility of the HUD + Erase all (ADR 0014)
+       ├─ src/app/error-log.ts  bounded capture of window errors and rejections
+       ├─ src/app/error-panel.ts  the debug panel that renders the error log
        ├─ src/app/erase-all.ts  whole-drawing clear as one undo entry (ADR 0011)
        ├─ src/app/dirty-tile-queue.ts  deduplicated, budgeted raster queue
        ├─ src/app/frame.ts      the per-frame body
@@ -373,11 +375,20 @@ seed.
 The HUD is hidden unless `?hud=1` or the user triple-taps the canvas;
 `attachHudTripleTap` in `hud.ts` is the DOM adapter, wired in `main.ts` so both
 app variants get it. It toggles an `app/debug-chrome.ts` object rather than the
-HUD directly: the HUD and, in the drawing variant, the "Erase all" button
-register as panels of one shared visibility, so the gesture reveals both or
-neither (ADR 0014). The toggle calls `scheduler.requestFrame`, because the loop
-idles and a hidden HUD writes nothing. The HUD sits in the top-right corner,
-clear of the bottom chrome.
+HUD directly: the HUD, the "Erase all" button, and the error panel register as
+panels of one shared visibility, so the gesture reveals all of them or none
+(ADR 0014). The toggle calls `scheduler.requestFrame`, because the loop idles and
+a hidden HUD writes nothing. The HUD sits in the top-right corner, clear of the
+bottom chrome.
+
+The error panel is the on-device answer to "the app is broken and I have no
+console": `app/error-log.ts` captures `error` and `unhandledrejection` from
+`window` into a bounded (50-entry) log, and `app/error-panel.ts` renders it
+newest-first directly below the HUD, sharing its top-right corner. Capture is installed by
+`main.ts` before either route runs, so a boot failure is recorded too, but the
+panel itself is mounted only on the drawing route — errors never cover the canvas
+unless the user asked for the diagnostics. The panel writes only when an entry arrives, and
+its Clear button is 48 pt like every other control.
 
 The generator deliberately spreads geometry over a configurable area. The M0-2
 spike confined every stroke to a single 512-unit square, so it measured one
@@ -538,9 +549,19 @@ so the image cannot be opened by mistake.
 Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
 for boot, flushes the journal, checks the service's `lastError` (a failed append
 resolves `flush()` rather than rejecting), and then renders and stores a preview.
-A failed flush navigates with `saveFailed=1` so the gallery can say the last
+A failed save navigates with `saveFailed=1` so the gallery can say the last
 changes may not have reached disk; a failed preview write is swallowed and leaves
 the previous preview in place.
+
+The hand-off is failure-safe by contract. It awaits the flush, which joins any
+write already in flight and loops until the buffer is empty, and it always
+releases the document and catalog handles afterwards — a checkpoint that started
+after the flush and then failed is recorded on `lastError`, not rethrown, so
+`releaseFiles` cannot strand the page on an inert canvas. The Images handler is
+latched: a second tap while the first hand-off is running is ignored instead of
+flushing the same journal and releasing the same files twice. Navigation happens
+even if the hand-off itself throws, with the warning flag, because the gallery is
+the only exit from the route.
 
 Both routes release their storage handles before navigating. A page that
 navigates away keeps its worker alive — and the worker keeps one exclusive OPFS
@@ -684,6 +705,13 @@ Load-bearing rules:
   crash leaves only a torn tail, which the per-record checksum detects. A torn
   tail is *not* an error — the intact prefix replays, and the open path truncates
   the file back to it before the next append.
+- **Writes are serialized and a flush waits for them.** `PersistenceService`
+  publishes one in-flight promise; `poll` and `flush` join it rather than
+  snapshotting a buffer another write already drained. `flush()` then loops until
+  the buffer is empty, so an edit recorded while the append was pending is
+  included before it resolves. A failed write restores its records and stops the
+  loop (a retry would spin on a full disk); the next flush or debounced poll is
+  the retry, and the error stays on `lastError`.
 - **The footer offset is derived, not scanned.** It is `64 + frameLength(meta)`,
   so a wrong header pointer is recoverable by arithmetic instead of a backward
   scan that a large journal would defeat.
@@ -739,7 +767,11 @@ Load-bearing rules:
 - **Workers never throw across the boundary.** The handler catches everything and
   returns a typed `{ ok: false, code, detail }`; the client turns that into a
   `StorageAccessError`, the same type the OPFS layer throws, so the app has one
-  error vocabulary.
+  error vocabulary. The client also listens for the worker's `error` and
+  `messageerror` events: a worker that crashes mid-request never replies, so
+  without those listeners every pending promise — boot, a flush, the gallery
+  hand-off — would wait forever. A failed worker rejects what is pending and
+  every later request; a synchronous `postMessage` throw fails that request.
 - **The files decide which images exist; the catalog decides how they look.**
   `catalog-store.ts` lists `.srfn` files (excluding `catalog.json` and `.tmp`
   staging files) and adopts a file with no row using "now" for both dates. A row
@@ -816,9 +848,10 @@ Two directions are worth naming because they are one step away from a cycle:
   `(213, 226, 239)`), the recents row appears only after a shade and restores it,
   Escape and an outside tap dismiss, size changes the painted stroke, the size
   circle matches both a 30 px and a 1 px setting, there is no opacity slider and
-  a preset's 0.4 opacity shows in the circle, a triple-tap reveals the HUD and
-  "Erase all" together, and per-tool settings survive a reload with the active
-  tool restored.
+  a preset's 0.4 opacity shows in the circle, a triple-tap reveals the HUD,
+  "Erase all", and the error panel together (a thrown error is asserted to appear
+  in the panel and Clear empties it), and per-tool settings survive a reload with
+  the active tool restored.
 - **Fuzz** (fast-check + exhaustive): the container parser is fed every
   truncation offset, single-bit flips, and absurd length fields, and must never
   escape as anything but a `FileParseError`. The codec also has a round-trip
@@ -828,7 +861,9 @@ Two directions are worth naming because they are one step away from a cycle:
   stroke survives a reload, an undo survives a reload, and a fresh origin starts
   clean with no console errors. This is the layer that caught the two wiring
   defects (the missing reply id and the per-request handle) the unit tests could
-  not see.
+  not see. The gallery spec draws, double-taps Images in one turn, and asserts a
+  single hand-off lands on the gallery with the preview stored — the regression
+  guard for an inert Images button and a lost journal.
 - **Golden raster (M2-13):** `render/palette-golden.test.ts` drives the
   production paint path (`buildTileDrawPlan` → `paintPlan`) through a recording
   surface and pins the exact `fillStyle`, `globalAlpha`, and composite operation

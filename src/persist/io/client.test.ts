@@ -32,33 +32,64 @@ function fakeMessage(data: unknown): MessageEvent<unknown> {
   return { data } as MessageEvent<unknown>;
 }
 
+/** A worker listener; `createIoClient` narrows messages inside its own handler. */
+type WorkerListener = (event: Event) => void;
+
+/** The shared listener registry for the fakes below. */
+class FakeListeners {
+  private readonly byType = new Map<string, Set<WorkerListener>>();
+
+  add(type: string, listener: WorkerListener): void {
+    const set = this.byType.get(type) ?? new Set<WorkerListener>();
+    set.add(listener);
+    this.byType.set(type, set);
+  }
+
+  remove(type: string, listener: WorkerListener): void {
+    this.byType.get(type)?.delete(listener);
+  }
+
+  dispatch(type: string, event: Event): void {
+    for (const listener of this.byType.get(type) ?? []) {
+      listener(event);
+    }
+  }
+
+  count(type: string): number {
+    return this.byType.get(type)?.size ?? 0;
+  }
+}
+
 /** A fake worker that records requests and lets a test reply to each by id. */
 class ManualWorker implements WorkerLike {
   readonly sent: { id: number; request: IoRequest }[] = [];
-  private readonly listeners = new Set<(event: MessageEvent<unknown>) => void>();
+  readonly listeners = new FakeListeners();
+  throwOnPost = false;
 
   postMessage(message: unknown): void {
+    if (this.throwOnPost) {
+      throw new Error('worker is gone');
+    }
     this.sent.push(requireWire(message));
   }
 
   reply(id: number, response: IoResponse): void {
     // The listener only reads `data`, so a minimal event-shaped object is a
     // faithful stand-in for a MessageEvent in this fake.
-    for (const listener of this.listeners) {
-      listener(fakeMessage({ id, response }));
-    }
+    this.listeners.dispatch('message', fakeMessage({ id, response }));
   }
 
-  addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void {
-    if (type === 'message') {
-      this.listeners.add(listener);
-    }
+  /** Fires a worker-level failure, as a crash or a structured-clone error does. */
+  fail(type: 'error' | 'messageerror' = 'error'): void {
+    this.listeners.dispatch(type, new Event(type));
   }
 
-  removeEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void {
-    if (type === 'message') {
-      this.listeners.delete(listener);
-    }
+  addEventListener(type: string, listener: WorkerListener): void {
+    this.listeners.add(type, listener);
+  }
+
+  removeEventListener(type: string, listener: WorkerListener): void {
+    this.listeners.remove(type, listener);
   }
 
   terminate(): void {
@@ -70,7 +101,7 @@ class ManualWorker implements WorkerLike {
 class FakeWorker implements WorkerLike {
   readonly sent: { id: number; request: IoRequest }[] = [];
   terminated = false;
-  private readonly listeners = new Set<(event: MessageEvent<unknown>) => void>();
+  private readonly listeners = new FakeListeners();
   private readonly answer: (request: IoRequest, id: number) => unknown;
 
   constructor(answer: (request: IoRequest, id: number) => unknown) {
@@ -84,22 +115,16 @@ class FakeWorker implements WorkerLike {
     // its pending entry by the time the reply arrives.
     queueMicrotask(() => {
       const response = this.answer(wire.request, wire.id);
-      for (const listener of this.listeners) {
-        listener(fakeMessage(response));
-      }
+      this.listeners.dispatch('message', fakeMessage(response));
     });
   }
 
-  addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void {
-    if (type === 'message') {
-      this.listeners.add(listener);
-    }
+  addEventListener(type: string, listener: WorkerListener): void {
+    this.listeners.add(type, listener);
   }
 
-  removeEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void {
-    if (type === 'message') {
-      this.listeners.delete(listener);
-    }
+  removeEventListener(type: string, listener: WorkerListener): void {
+    this.listeners.remove(type, listener);
   }
 
   terminate(): void {
@@ -192,5 +217,44 @@ describe('createIoClient', () => {
     client.dispose();
     expect(worker.terminated).toBe(true);
     expect(remove).toHaveBeenCalled();
+  });
+
+  it('rejects every pending request when the worker crashes', async () => {
+    const worker = new ManualWorker();
+    const client = createIoClient(worker);
+    const open = client.open({ name: 'a' });
+    const list = client.list();
+    worker.fail('error');
+
+    await expect(open).rejects.toMatchObject({ code: 'STORAGE_IO_FAILED' });
+    await expect(list).rejects.toMatchObject({ code: 'STORAGE_IO_FAILED' });
+  });
+
+  it('treats a messageerror as a dead worker', async () => {
+    const worker = new ManualWorker();
+    const client = createIoClient(worker);
+    const open = client.open({ name: 'a' });
+    worker.fail('messageerror');
+
+    await expect(open).rejects.toMatchObject({ code: 'STORAGE_IO_FAILED' });
+  });
+
+  it('rejects requests made after the worker failed instead of hanging', async () => {
+    const worker = new ManualWorker();
+    const client = createIoClient(worker);
+    worker.fail('error');
+
+    await expect(client.list()).rejects.toMatchObject({ code: 'STORAGE_IO_FAILED' });
+    expect(worker.sent).toHaveLength(0);
+  });
+
+  it('rejects the request when posting to a dead worker throws', async () => {
+    const worker = new ManualWorker();
+    worker.throwOnPost = true;
+    const client = createIoClient(worker);
+
+    await expect(client.open({ name: 'a' })).rejects.toMatchObject({
+      code: 'STORAGE_IO_FAILED',
+    });
   });
 });

@@ -25,6 +25,8 @@ class MemoryIo implements IoClient {
   readonly files = new Map<string, Uint8Array>();
   /** File names whose next append rejects, to simulate a full disk. */
   readonly failingAppends = new Set<string>();
+  /** File names whose next append waits for the test to release it. */
+  readonly appendGates = new Map<string, Promise<void>>();
   /** File names the app explicitly released. */
   readonly closed = new Set<string>();
   disposed = false;
@@ -49,6 +51,11 @@ class MemoryIo implements IoClient {
   }
 
   async append(document: { name: string }, bytes: Uint8Array): Promise<number> {
+    const gate = this.appendGates.get(document.name);
+    if (gate !== undefined) {
+      this.appendGates.delete(document.name);
+      await gate;
+    }
     if (this.failingAppends.has(document.name)) {
       throw new Error(`disk full writing ${document.name}`);
     }
@@ -178,6 +185,13 @@ function readCatalog(io: MemoryIo) {
     return [];
   }
   return parseCatalog(bytes)?.documents ?? [];
+}
+
+/** Lets every pending microtask run, without a wall-clock wait. */
+async function settleMicrotasks(turns = 8): Promise<void> {
+  for (let turn = 0; turn < turns; turn += 1) {
+    await Promise.resolve();
+  }
 }
 
 describe('attachDrawingPersistence', () => {
@@ -384,6 +398,62 @@ describe('attachDrawingPersistence', () => {
     io.failingAppends.add('doc-a.srfn');
 
     expect(await handle.prepareForGallery()).toBe(false);
+    expect([...io.closed].sort()).toEqual(['doc-a.srfn', CATALOG_FILE_NAME].sort());
+    handle.dispose();
+  });
+
+  it('reports a failed save and still releases the files when a checkpoint rejects', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    const clock = { nowMs: 0 };
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => clock.nowMs,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+    expect(await handle.prepareForGallery()).toBe(true);
+    io.closed.clear();
+
+    // A stroke in a colour whose style row the manifest cannot describe forces a
+    // checkpoint; the frame body starts it without awaiting it.
+    const blue = drawing.styles.intern({
+      colorHex: '#2B6CB0',
+      opacity: 0.4,
+      widthWorld: 12,
+      blend: 'multiply',
+      preset: 'marker',
+    });
+    drawing.store.add({ ...stroke('blue'), styleId: blue });
+    clock.nowMs = 500;
+
+    // Hold the checkpoint inside its temp-file append. The gallery tap then
+    // arrives while the checkpoint is the only work in flight, so the flush has
+    // nothing of its own to await and `whenIdle` sees the checkpoint's promise.
+    let release = (): void => undefined;
+    io.appendGates.set(
+      'doc-a.srfn.tmp',
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    expect(handle.poll()).toBe(1);
+    await settleMicrotasks();
+
+    io.failingAppends.add('doc-a.srfn.tmp');
+    const prepared = handle.prepareForGallery();
+    // Let the flush and the preview finish so `releaseFiles` is parked on the
+    // checkpoint's promise before the failure lands.
+    await settleMicrotasks(20);
+    release();
+
+    // The failed save is reported, but the tap must still reach the gallery: a
+    // rejected checkpoint cannot strand the user on a canvas that looks inert.
+    await expect(prepared).resolves.toBe(false);
     expect([...io.closed].sort()).toEqual(['doc-a.srfn', CATALOG_FILE_NAME].sort());
     handle.dispose();
   });

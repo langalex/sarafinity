@@ -40,10 +40,13 @@ export interface DrawingPersistenceHandle {
   /** Called once per frame; starts a debounced write when one is due. */
   poll(): number;
   /**
-   * Flushes the journal and stores a fresh gallery preview.
+   * Flushes the journal, stores a fresh preview, and releases the files.
    *
-   * @returns False when the journal could not be saved; the preview is
-   *   best-effort either way.
+   * Resolves even when the save failed: the caller must be able to navigate to
+   * the gallery either way, and the boolean only chooses the warning flag.
+   *
+   * @returns False when the journal or a checkpoint could not be saved; the
+   *   preview is best-effort.
    */
   prepareForGallery(): Promise<boolean>;
   /** Flushes once and detaches. */
@@ -127,7 +130,10 @@ export function attachDrawingPersistence(
       // holding the files cannot make the failed write succeed, and the lock
       // would take the gallery down with it.
       await result.releaseFiles();
-      return saved;
+      // `releaseFiles` waits for a checkpoint that started after the flush, so
+      // its failure only lands on `lastError` here. Reading it again keeps the
+      // gallery's warning flag honest without making the caller handle a throw.
+      return saved && result.persistence.lastError() === undefined;
     },
     dispose: () => {
       disposed = true;
