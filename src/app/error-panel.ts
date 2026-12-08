@@ -1,5 +1,5 @@
 /**
- * The debug error panel: the last captured failures, in the top-left corner.
+ * The debug error panel: the last captured failures, stacked under the HUD.
  *
  * It is a {@link DebugPanel}, so the triple-tap that reveals the perf HUD and
  * "Erase all" reveals this too; there is no second gesture to learn and no
@@ -7,9 +7,10 @@
  * the HUD is: it must not pull a framework into the composition root, and it
  * updates only when an error arrives rather than every frame.
  *
- * It docks below "Erase all" in the top-left corner: the HUD owns top-right and
- * the drawing chrome owns the bottom. It is scrollable and capped in height so a
- * repeated failure cannot cover the canvas.
+ * It docks directly below the HUD in the top-right corner, sharing its right
+ * edge so the two diagnostics read as one stack. The drawing chrome owns the
+ * bottom and "Erase all" owns the top-left. It is scrollable and capped in height
+ * so a repeated failure cannot cover the canvas.
  */
 
 import type { DebugPanel } from './debug-chrome.ts';
@@ -17,9 +18,10 @@ import { formatErrorEntry, type ErrorEntry, type ErrorLog } from './error-log.ts
 
 const PANEL_STYLE = [
   'position:fixed',
-  // Clear of the 48 pt "Erase all" button that shares this corner (16 px inset).
-  'top:calc(76px + env(safe-area-inset-top, 0px))',
-  'left:calc(16px + env(safe-area-inset-left, 0px))',
+  // The HUD above is six 11px/1.45 lines plus 8px padding and a 1px border:
+  // about 114px from the same top inset. 130px leaves an 8px gap between them.
+  'top:calc(130px + env(safe-area-inset-top, 0px))',
+  'right:calc(8px + env(safe-area-inset-right, 0px))',
   'margin:0',
   'padding:8px 10px',
   'font:11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace',

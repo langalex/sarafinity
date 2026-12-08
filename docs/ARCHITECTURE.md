@@ -384,7 +384,7 @@ bottom chrome.
 The error panel is the on-device answer to "the app is broken and I have no
 console": `app/error-log.ts` captures `error` and `unhandledrejection` from
 `window` into a bounded (50-entry) log, and `app/error-panel.ts` renders it
-newest-first below "Erase all" in the top-left corner. Capture is installed by
+newest-first directly below the HUD, sharing its top-right corner. Capture is installed by
 `main.ts` before either route runs, so a boot failure is recorded too, but the
 panel itself is mounted only on the drawing route — errors never cover the canvas
 unless the user asked for the diagnostics. The panel writes only when an entry arrives, and

@@ -112,6 +112,21 @@ test('a triple-tap reveals the errors captured by the debug panel', async ({ pag
 
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('panel probe');
+
+  // The panel belongs to the HUD's corner: directly beneath it, sharing its
+  // right edge, so the two diagnostics read as one stack.
+  const hudBox = await page.locator('.perf-hud').boundingBox();
+  const panelBox = await panel.boundingBox();
+  expect(hudBox).not.toBeNull();
+  expect(panelBox).not.toBeNull();
+  if (hudBox === null || panelBox === null) {
+    return;
+  }
+  expect(panelBox.y).toBeGreaterThanOrEqual(hudBox.y + hudBox.height);
+  const hudRight = hudBox.x + hudBox.width;
+  const panelRight = panelBox.x + panelBox.width;
+  expect(Math.abs(panelRight - hudRight)).toBeLessThanOrEqual(1);
+
   await panel.getByRole('button', { name: 'Clear' }).click();
   await expect(panel).toContainText('No errors captured');
 });
