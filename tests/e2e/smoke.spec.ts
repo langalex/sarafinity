@@ -81,6 +81,41 @@ test('a triple-tap on the canvas toggles the HUD', async ({ page }) => {
   await expect(hud).toBeHidden();
 });
 
+test('a triple-tap reveals the errors captured by the debug panel', async ({ page }) => {
+  await page.goto('/');
+  const panel = page.locator('.error-panel');
+  await expect(panel).toBeHidden();
+
+  // Wait for the browser to report the throw, so capture has definitely run
+  // before the taps rather than racing the next mouse event.
+  const reported = page.waitForEvent('pageerror');
+  await page.evaluate(() => {
+    setTimeout(() => {
+      throw new Error('panel probe');
+    }, 0);
+  });
+  await reported;
+  // Capture is silent: revealing the debug chrome is still the triple-tap's job,
+  // so an error never covers the drawing on its own.
+  await expect(panel).toBeHidden();
+
+  const box = await page.locator('canvas[data-layer="scene"]').boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    return;
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  for (let tap = 0; tap < 3; tap += 1) {
+    await page.mouse.click(x, y);
+  }
+
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('panel probe');
+  await panel.getByRole('button', { name: 'Clear' }).click();
+  await expect(panel).toContainText('No errors captured');
+});
+
 test('a triple-tap leaves no ink behind', async ({ page }) => {
   await page.goto('/');
   const box = await page.locator('canvas[data-layer="scene"]').boundingBox();

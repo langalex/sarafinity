@@ -337,6 +337,44 @@ describe('createPersistence style checkpoint', () => {
     expect(loaded.styles.get(recovered?.styleId ?? -1)?.colorHex).toBe('#2B6CB0');
   });
 
+  it('resolves whenIdle after a checkpoint fails, recording the error instead', async () => {
+    const io = new MemoryIo();
+    const { store, styles } = scene();
+    const doc = await DocumentStore.create({
+      io,
+      documentId: 'doc',
+      name: 'doc.srfn',
+      store,
+      styles,
+    });
+    const manifestStyleCount = styles.size();
+    const blue = styles.intern({
+      colorHex: '#2B6CB0',
+      opacity: 0.4,
+      widthWorld: 12,
+      blend: 'multiply',
+      preset: 'marker',
+    });
+    const clock = { nowMs: 0 };
+    const persistence = createPersistence({
+      document: doc,
+      store,
+      styles,
+      manifestStyleCount,
+      now: () => clock.nowMs,
+    });
+    store.add(styledStroke('blue', blue));
+    clock.nowMs = 1000;
+    io.failNextOpen = true;
+    // The frame body starts the checkpoint without awaiting it. A teardown then
+    // waits for idle: the checkpoint's rejection is already recorded for the save
+    // indicator, so idle must not rethrow it and abort the close/navigation.
+    expect(persistence.poll()).toBe(1);
+    await expect(persistence.whenIdle()).resolves.toBeUndefined();
+    expect(persistence.lastError()).toBe('storage unavailable');
+    expect(persistence.isWriting()).toBe(false);
+  });
+
   it('waits for the debounce before starting a style checkpoint', async () => {
     const io = new MemoryIo();
     const { store, styles } = scene();

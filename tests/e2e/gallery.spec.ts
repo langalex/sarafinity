@@ -171,6 +171,29 @@ test('the gallery shows a captured preview and both dates', async ({ page }) => 
   expect(previewBox?.height ?? 0).toBeGreaterThanOrEqual(48);
 });
 
+test('a double-tap on Images starts one hand-off and still lands on the gallery', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await drawStroke(page);
+  await expectSceneInk(page);
+
+  // Two taps in the same event-loop turn, as an impatient double-tap delivers
+  // them. The first starts the flush; the second must not start a competing one
+  // that releases the same files underneath it.
+  await page.getByRole('button', { name: 'Images' }).evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Images' })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has('saveFailed')).toBe(false);
+  const card = page.locator(`.gallery-card[data-document-id="${DEFAULT_ID}"]`);
+  await expect(card).toBeVisible();
+  // A stored preview proves the flush completed before the navigation.
+  expect(await previewInkPixelCount(page, DEFAULT_ID)).toBeGreaterThan(100);
+});
+
 test('a new image opens empty, then last-access sorting puts it first', async ({ page }) => {
   await page.goto('/');
   await drawStroke(page, 0.35);

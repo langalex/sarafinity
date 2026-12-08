@@ -187,8 +187,19 @@ function assemblePersistence(pieces: PersistencePieces): Persistence {
       // `poll` starts writes without returning them; this awaits both the
       // journal append and any checkpoint it started, so a teardown or a test
       // can wait for the exact work that is in flight.
-      await checkpoint.inFlight();
-      await service.currentWrite();
+      //
+      // A failed checkpoint is already recorded for the save indicator (and
+      // restores its withheld ops), so waiting for idle must not rethrow it: the
+      // callers are teardown paths that still have to close files and navigate.
+      try {
+        await checkpoint.inFlight();
+      } catch (error) {
+        error;
+      }
+      // Flushing rather than awaiting only the current write covers an edit
+      // recorded while a write was running; a failure is reported through
+      // `lastError`, not a rejection.
+      await service.flush();
     },
     isWriting: () => service.isWriting() || checkpoint.inFlight() !== undefined,
     persistedLsn: () => service.persistedLsn(),

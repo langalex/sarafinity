@@ -34,6 +34,8 @@ import { mountShell, type AppShell } from './shell.ts';
 import { createTileRasterizer } from './tile-rasterizer.ts';
 import { createFrameBody } from './frame.ts';
 import { createDebugChrome, type DebugChrome } from './debug-chrome.ts';
+import { createErrorLog, installErrorCapture } from './error-log.ts';
+import { ErrorPanel } from './error-panel.ts';
 import {
   createCamera,
   createInputHost,
@@ -102,6 +104,10 @@ export function boot(): () => void {
   if (root === null) {
     throw new Error('bootstrap: #app element is missing from index.html');
   }
+  // Capture before anything mounts: a boot-time failure is exactly the one the
+  // user cannot reproduce with a console attached.
+  const errorLog = createErrorLog();
+  const detachErrorCapture = installErrorCapture(errorLog, window);
   // Installed before either route mounts: browser zoom changes the coordinate
   // space the fixed chrome and the camera both assume, so neither route may be
   // reachable without it (plan §8.1, §8.3).
@@ -113,6 +119,8 @@ export function boot(): () => void {
     return () => {
       detachZoomGuard();
       detachInstallHint();
+      detachErrorCapture();
+      errorLog.dispose();
       gallery.dispose();
     };
   }
@@ -122,6 +130,12 @@ export function boot(): () => void {
     throw new Error('bootstrap: 2d context unavailable');
   }
   const app = createApp(shell, sceneCtx, params);
+  // The error panel joins the same visibility as the HUD and "Erase all": one
+  // triple-tap reveals all the diagnostic chrome, and none of it is on screen
+  // for a stray tap. Mounted on the root, beside the input container, so its
+  // Clear button is never read as a drawing gesture.
+  const errorPanel = new ErrorPanel(shell.root, errorLog);
+  app.debugChrome.register(errorPanel);
   // The touch path to the debug chrome for an installed iPad, where `?hud=1` is
   // unreachable (plan §10.1). Attached here, not in the app variants, because it
   // toggles chrome both variants share. The drawing app registers "Erase all"
@@ -135,6 +149,9 @@ export function boot(): () => void {
     detachZoomGuard();
     detachHudToggle();
     detachInstallHint();
+    detachErrorCapture();
+    errorPanel.dispose();
+    errorLog.dispose();
     app.input.dispose();
     app.detachUi();
     app.detachResize();
