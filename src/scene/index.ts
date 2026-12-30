@@ -36,6 +36,7 @@ export {
 } from './presets.ts';
 export {
   DEFAULT_WORLD_PER_PX,
+  MAX_STROKE_VERTICES,
   buildPenStroke,
   type BuildStrokeOptions,
   type RawSample,

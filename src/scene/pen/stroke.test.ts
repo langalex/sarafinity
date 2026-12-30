@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { layerId, objectId, type PenStroke } from '../types.ts';
-import { buildPenStroke, type RawSample } from './stroke.ts';
+import { MAX_STROKE_VERTICES, buildPenStroke, type RawSample } from './stroke.ts';
 
 function sample(xWorld: number, yWorld: number, pressure?: number): RawSample {
   return pressure === undefined ? { xWorld, yWorld } : { xWorld, yWorld, pressure };
@@ -259,5 +259,38 @@ describe('buildPenStroke deep-zoom precision', () => {
     const halfWidth = deep.widthWorld / 2;
     expect(stroke.bbox.minYWorld).toBeCloseTo(base - halfWidth, 7);
     expect(stroke.bbox.maxYWorld).toBeCloseTo(base + halfWidth, 7);
+  });
+});
+
+describe('buildPenStroke vertex cap', () => {
+  /**
+   * A long gesture is what made this visible: the resample step is clamped by
+   * the vertex budget, and the first and last samples are emitted on top of it,
+   * so the count came out one point past the limit the file format accepts. The
+   * stroke drew on screen and the journal then refused it — ink the user could
+   * see and could not save.
+   */
+  function longGesture(sampleCount: number, spacingWorld: number): RawSample[] {
+    return Array.from({ length: sampleCount }, (_unused, index) => sample(index * spacingWorld, 0));
+  }
+
+  it('never stores more vertices than the format accepts', () => {
+    const stroke = buildPenStroke(
+      { ...options, widthWorld: 2, worldPerPx: 0.5 },
+      longGesture(4_000, 5),
+    );
+    expect(stroke.geometry.xs.length).toBe(MAX_STROKE_VERTICES);
+  });
+
+  it('reaches the pen lift even when it has to drop vertices to stay under the cap', () => {
+    const spacingWorld = 5;
+    const sampleCount = 4_000;
+    const stroke = buildPenStroke(
+      { ...options, widthWorld: 2, worldPerPx: 0.5 },
+      longGesture(sampleCount, spacingWorld),
+    );
+    const lastX =
+      (stroke.geometry.xs[stroke.geometry.xs.length - 1] ?? 0) + stroke.geometry.origin.xWorld;
+    expect(lastX).toBeCloseTo((sampleCount - 1) * spacingWorld, 2);
   });
 });
