@@ -19,6 +19,7 @@
  */
 
 import type { WorldRect } from '../shared/index.ts';
+import { formatSaveError, type SaveFailure } from '../persist/index.ts';
 import { screenToWorld } from '../camera/index.ts';
 import { attachInput, type ToolSink } from '../input/index.ts';
 import { toolForShortcut } from '../tools/index.ts';
@@ -33,9 +34,11 @@ import {
   mountEraseAllButton,
   mountGalleryButton,
   mountHistoryBar,
+  mountSaveErrorBanner,
   mountToolSettingsBar,
   type EraseAllControls,
   type HistoryControls,
+  type SaveErrorStatusView,
 } from '../ui/index.ts';
 import {
   createRasterSurface,
@@ -109,6 +112,7 @@ export function createDrawingApp(pieces: AppPieces, route: DrawingRoute = {}): A
     settings,
     state,
     debugChrome: pieces.debugChrome,
+    saves: createSaveErrorView(persistence),
     onOpenGallery: createGalleryOpener(persistence),
   });
 
@@ -231,11 +235,29 @@ async function navigateToGallery(persistence: DrawingPersistenceHandle): Promise
   window.location.assign(saved ? '?view=gallery' : '?view=gallery&saveFailed=1');
 }
 
+/**
+ * Turns the session's save failures into the sentence the banner shows.
+ *
+ * The mapping lives here, not in `ui`: the sentences belong to the error
+ * vocabulary in `persist`, which `ui` may not import (AGENTS.md §7). `ui` gets a
+ * string and paints it.
+ *
+ * @param persistence - The live persistence handle.
+ * @returns The view the banner mounts with.
+ */
+function createSaveErrorView(persistence: DrawingPersistenceHandle): SaveErrorStatusView {
+  const messageOf = (failure: SaveFailure | undefined): string | undefined =>
+    failure === undefined ? undefined : formatSaveError(failure.code);
+  return {
+    current: () => messageOf(persistence.saves.current()),
+    subscribe: (listener) => persistence.saves.subscribe((failure) => listener(messageOf(failure))),
+  };
+}
+
 /** The chrome the drawing app mounts, bundled so teardown removes all of it. */
 interface DrawingUi {
   dispose(): void;
 }
-
 /**
  * Mounts the drawing app's chrome: colour controls, tool settings, history, and
  * the "Erase all" button.
@@ -256,6 +278,7 @@ function mountDrawingUi(options: {
   readonly settings: ToolSettingsStore;
   readonly state: AppState;
   readonly debugChrome: DebugChrome;
+  readonly saves: SaveErrorStatusView;
   readonly onOpenGallery: () => void;
 }): DrawingUi {
   const { root, drawing, settings, state, debugChrome } = options;
@@ -270,9 +293,12 @@ function mountDrawingUi(options: {
     controls: createEraseAllControls(drawing),
   });
   const gallery = mountGalleryButton({ parent: root, onActivate: options.onOpenGallery });
+  // The save banner is not debug chrome: it is on screen whenever saving fails.
+  const saves = mountSaveErrorBanner({ parent: root, status: options.saves });
   debugChrome.register(eraseAll);
   return {
     dispose(): void {
+      saves.dispose();
       gallery.dispose();
       eraseAll.dispose();
       history.dispose();

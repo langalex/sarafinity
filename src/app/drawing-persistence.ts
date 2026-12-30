@@ -18,11 +18,13 @@
 
 import type { SceneStore, StyleTable } from '../scene/index.ts';
 import type { WorldRect } from '../shared/index.ts';
-import type { IoClient } from '../persist/index.ts';
+import { toSaveFailure, type IoClient } from '../persist/index.ts';
 import type { FrameScheduler } from '../render/index.ts';
 import { renderThumbnail } from '../render/index.ts';
 import type { BootedDocument } from './document-boot.ts';
 import { bootDocument } from './document-boot.ts';
+import type { Persistence } from './persistence.ts';
+import { createSaveStatus, type SaveFailureSource, type SaveStatus } from './save-status.ts';
 
 /** What persistence needs from the live drawing; `DrawingSession` satisfies it. */
 export interface PersistenceScene {
@@ -39,6 +41,14 @@ export type PreviewRenderer = (scene: PersistenceScene) => string;
 export interface DrawingPersistenceHandle {
   /** Called once per frame; starts a debounced write when one is due. */
   poll(): number;
+  /**
+   * Is the document being saved right now, and why not when it is not.
+   *
+   * The drawing route renders this as a banner. It is not the debug panel: a
+   * failed append must be visible without the triple-tap, because the loss it
+   * warns about is every stroke drawn after it.
+   */
+  readonly saves: SaveFailureSource;
   /**
    * Flushes the journal, stores a fresh preview, and releases the files.
    *
@@ -95,25 +105,35 @@ export function attachDrawingPersistence(
 ): DrawingPersistenceHandle {
   const { drawing, scheduler } = options;
   const renderPreview = options.renderPreview ?? renderThumbnailPreview;
+  const saves = createSaveStatus();
   let booted: BootedDocument | undefined;
   let disposed = false;
 
-  const bootPromise = startBoot(
-    options,
-    () => disposed,
-    (result) => {
+  const bootPromise = startBoot(options, {
+    isDisposed: () => disposed,
+    onReady: (result) => {
       booted = result;
+      // One subscription for the session: the service reports every append and
+      // checkpoint failure, and the route's banner is what makes it visible.
+      followServiceSaves(result.persistence, saves);
       // The first edit after a load is where the journal resumes; ask for a
       // frame so anything queued by the load is drained even if nothing else
       // woke the loop.
       scheduler.requestFrame();
     },
-  );
+    onFailed: (error) => {
+      // Nothing is being stored and nothing will be until the page reloads. That
+      // is the worst case for the user — an hour of drawing that never reaches
+      // disk — so it is reported with the same weight as a failed append.
+      saves.report(toSaveFailure(error));
+    },
+  });
 
   const lifecycle = createLifecycleHandlers(bootPromise);
   const detachLifecycle = attachLifecycleFlush(lifecycle.flush, lifecycle.release);
 
   return {
+    saves,
     poll: () => booted?.persistence.poll() ?? 0,
     prepareForGallery: async () => {
       const result = await bootPromise;
@@ -131,9 +151,10 @@ export function attachDrawingPersistence(
       // would take the gallery down with it.
       await result.releaseFiles();
       // `releaseFiles` waits for a checkpoint that started after the flush, so
-      // its failure only lands on `lastError` here. Reading it again keeps the
-      // gallery's warning flag honest without making the caller handle a throw.
-      return saved && result.persistence.lastError() === undefined;
+      // its failure only lands on the save status here. Reading it again keeps
+      // the gallery's warning flag honest without making the caller handle a
+      // throw.
+      return saved && result.persistence.lastFailure() === undefined;
     },
     dispose: () => {
       disposed = true;
@@ -148,8 +169,8 @@ export function attachDrawingPersistence(
  * Flushes the document's journal and reports whether it reached disk.
  *
  * A resolved `flush()` is not proof of durability: the service records a failed
- * append on `lastError` instead of rejecting, because the save indicator reads
- * the same value.
+ * append on its save status instead of rejecting, because the banner reads the
+ * same value.
  *
  * @param booted - The open document.
  * @returns True when the journal is durable.
@@ -158,12 +179,12 @@ async function flushForGallery(booted: BootedDocument): Promise<boolean> {
   try {
     await booted.persistence.flush();
   } catch (error) {
-    // The service already recorded the failure for the save indicator; the
+    // The service already recorded the failure for the save banner; the
     // gallery only needs to know the save did not land.
     error;
     return false;
   }
-  return booted.persistence.lastError() === undefined;
+  return booted.persistence.lastFailure() === undefined;
 }
 
 /**
@@ -171,7 +192,7 @@ async function flushForGallery(booted: BootedDocument): Promise<boolean> {
  *
  * The flush path has no caller to return a rejection to, and an unhandled
  * rejection in `pagehide` would only abort the page's teardown; the service
- * records the failure for the save indicator instead.
+ * records the failure for the save banner instead.
  *
  * @param bootPromise - The in-flight or completed document open.
  * @returns The visibility flush and the `pagehide` flush-then-release.
@@ -230,11 +251,24 @@ function attachLifecycleFlush(flush: () => void, release: () => void): () => voi
   };
 }
 
+/** What the boot promise reports back, split to keep `startBoot` at 3 parameters. */
+interface BootHooks {
+  readonly isDisposed: () => boolean;
+  readonly onReady: (booted: BootedDocument) => void;
+  /**
+   * Called with the failure that stopped the session from saving at all.
+   *
+   * Boot failing is not a reason to stop the canvas: the user keeps drawing and
+   * the route says so. It is still a save failure, and the worst kind — every
+   * later edit is lost — so it reaches the same banner as a failed append.
+   */
+  readonly onFailed: (error: unknown) => void;
+}
+
 /** Starts the background open and normalizes every failure into "no storage". */
 function startBoot(
   options: AttachDrawingPersistenceOptions,
-  isDisposed: () => boolean,
-  onReady: (booted: BootedDocument) => void,
+  hooks: BootHooks,
 ): Promise<BootedDocument | undefined> {
   const { drawing } = options;
   return bootDocument({
@@ -259,21 +293,42 @@ function startBoot(
     },
   })
     .then((result) => {
-      if (isDisposed()) {
+      if (hooks.isDisposed()) {
         result?.dispose();
         return undefined;
       }
       if (result !== undefined) {
-        onReady(result);
+        hooks.onReady(result);
       }
       return result;
     })
-    .catch(() => {
+    .catch((error: unknown) => {
       // Storage is unavailable or the file is unreadable. The session keeps
       // working unsaved; `prepareForGallery` then has nothing to flush and the
       // gallery reports its own storage state.
+      hooks.onFailed(error);
       return undefined;
     });
+}
+
+/**
+ * Mirrors the open document's save failures into the route's status.
+ *
+ * One subscription, made when the document opens. Before that the status holds
+ * the boot failure, which is a different (and worse) condition: no document.
+ *
+ * @param persistence - The open document's autosave handle.
+ * @param saves - The status the banner reads.
+ * @returns The remover, unused because the service dies with the page.
+ */
+function followServiceSaves(persistence: Persistence, saves: SaveStatus): () => void {
+  return persistence.subscribeSaveFailures((failure) => {
+    if (failure === undefined) {
+      saves.clear();
+      return;
+    }
+    saves.report(failure);
+  });
 }
 
 /** The production preview renderer: the scene fitted onto a small JPEG. */

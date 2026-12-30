@@ -27,6 +27,7 @@ import {
   needsStyleCheckpoint,
   type DocumentStore,
   type PersistenceSink,
+  type SaveFailure,
   type SinkWrite,
 } from '../persist/index.ts';
 
@@ -73,8 +74,20 @@ export interface Persistence {
   isWriting(): boolean;
   /** The highest LSN known durable. */
   persistedLsn(): number;
-  /** The last failure's message, for the save indicator; `undefined` when healthy. */
-  lastError(): string | undefined;
+  /**
+   * Why the last autosave did not reach disk, or `undefined` when it did.
+   *
+   * A save failure is user-visible: the drawing route's banner reads this, so a
+   * writer learns immediately that their work is no longer being stored.
+   */
+  lastFailure(): SaveFailure | undefined;
+  /**
+   * Subscribes to save failures and their recovery.
+   *
+   * @param listener - Called with the failure, or `undefined` when a save lands.
+   * @returns A function that stops the subscription.
+   */
+  subscribeSaveFailures(listener: (failure: SaveFailure | undefined) => void): () => void;
   /** Returns and clears the recovered-edit count. */
   takeRecoveryNotice(): number;
   /** Detaches the store observer and fails nothing in flight. */
@@ -188,7 +201,7 @@ function assemblePersistence(pieces: PersistencePieces): Persistence {
       // journal append and any checkpoint it started, so a teardown or a test
       // can wait for the exact work that is in flight.
       //
-      // A failed checkpoint is already recorded for the save indicator (and
+      // A failed checkpoint is already recorded for the save banner (and
       // restores its withheld ops), so waiting for idle must not rethrow it: the
       // callers are teardown paths that still have to close files and navigate.
       try {
@@ -203,7 +216,8 @@ function assemblePersistence(pieces: PersistencePieces): Persistence {
     },
     isWriting: () => service.isWriting() || checkpoint.inFlight() !== undefined,
     persistedLsn: () => service.persistedLsn(),
-    lastError: () => service.lastError(),
+    lastFailure: () => service.lastFailure(),
+    subscribeSaveFailures: (listener) => service.subscribeSaveFailures(listener),
     takeRecoveryNotice: () => service.takeRecoveryNotice(),
     dispose: () => {
       detach();
@@ -263,7 +277,7 @@ function createStyleCheckpoint(options: StyleCheckpointOptions): StyleCheckpoint
       // Put them back under the manifest's old row count and let the next due
       // poll retry, rather than losing them to a transient storage failure.
       pendingStyles.unshift(...absorbed);
-      // The save indicator reads this error, so it is recorded here rather than
+      // The save banner reads this failure, so it is recorded here rather than
       // only at the call sites; `flush` still rethrows for a caller that awaits.
       service.noteCheckpointFailure(error);
       throw error;
