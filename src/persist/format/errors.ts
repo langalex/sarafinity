@@ -116,8 +116,81 @@ const MESSAGES: Record<FileErrorCode, string> = {
 };
 
 /**
- * Decides whether a parse error is recoverable by exporting the intact chunks.
+ * Why an autosave did not reach disk.
  *
+ * Every storage code can also be a save code, plus one that only exists on the
+ * write side: an edit the codec cannot represent. Autosave failures are not
+ * "open failed" — the drawing is on screen and the user needs to know that it is
+ * not being kept — so they get their own vocabulary and their own sentences.
+ */
+export type SaveErrorCode = StorageErrorCode | 'PERSIST_ENCODE_FAILED';
+
+/** One failed save: a typed code for the UI, a detail for the log. */
+export interface SaveFailure {
+  readonly code: SaveErrorCode;
+  /** Technical context; logged and shown in the debug panel, never in the banner. */
+  readonly detail: string;
+}
+
+/**
+ * Builds the message a user sees when the app cannot store their work.
+ *
+ * Deliberately detail-free: "DataView offset outside bounds" tells a user
+ * nothing they can act on, while "Free some space" does (AGENTS.md §4). The
+ * sentence always says what is *not* happening and that the drawing is still on
+ * screen, because that is the user's first question.
+ *
+ * @param code - The failure code.
+ * @returns A user-facing sentence naming the next action.
+ */
+export function formatSaveError(code: SaveErrorCode): string {
+  return SAVE_MESSAGES[code];
+}
+
+/**
+ * Normalizes anything a save threw into a {@link SaveFailure}.
+ *
+ * @param error - Whatever the sink, the codec, or boot rejected with.
+ * @returns The typed failure.
+ */
+export function toSaveFailure(error: unknown): SaveFailure {
+  if (error instanceof StorageAccessError) {
+    return { code: error.code, detail: error.detail };
+  }
+  if (error instanceof FileParseError) {
+    return { code: 'STORAGE_IO_FAILED', detail: `${error.code}: ${error.detail}` };
+  }
+  return {
+    code: 'STORAGE_IO_FAILED',
+    detail: error instanceof Error ? error.message : String(error),
+  };
+}
+
+/**
+ * One sentence per save failure, as a total `Record`.
+ *
+ * A table rather than a switch so a new code is a compile error here instead of
+ * a silent gap at runtime (AGENTS.md §6).
+ */
+const SAVE_MESSAGES: Record<SaveErrorCode, string> = {
+  STORAGE_QUOTA_EXCEEDED:
+    'Not saved — this device is out of storage. Free some space; your drawing is still on screen.',
+  STORAGE_PERMISSION_DENIED:
+    'Not saved — the app may not use storage on this device. Check the browser site settings; your drawing is still on screen.',
+  STORAGE_UNAVAILABLE:
+    'Not saved — this browser cannot store documents. Open the gallery and export before closing.',
+  STORAGE_NOT_FOUND:
+    'Not saved — the document file is gone. Open the gallery and create a new image.',
+  STORAGE_LOCKED:
+    'Not saved — the document is open in another tab. Close the other tab and keep drawing.',
+  STORAGE_IO_FAILED:
+    'Not saved — writing to this device failed. Your drawing is still on screen; free some space and try again.',
+  PERSIST_ENCODE_FAILED:
+    'Not saved — part of this drawing cannot be written by this version of the app. Your drawing is still on screen.',
+};
+
+/**
+ * Decides whether a parse error is recoverable by exporting the intact chunks. *
  * A corrupt index is recoverable — geometry chunks are checksummed and readable
  * individually. A bad magic or a future version is not: the recovery path would
  * have nothing to interpret.

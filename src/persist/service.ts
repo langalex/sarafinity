@@ -23,6 +23,7 @@
  */
 
 import type { SceneOp } from '../scene/index.ts';
+import { toSaveFailure, type SaveFailure } from './format/errors.ts';
 import type { JournalBuffer } from './journal/journal-buffer.ts';
 
 /** What the sink is asked to write. */
@@ -74,7 +75,24 @@ export class PersistenceService {
   private inFlight = false;
   /** The write currently running, for a caller that wants to await it. */
   private inFlightPromise: Promise<void> | undefined;
-  private lastErrorValue: string | undefined;
+  private lastFailureValue: SaveFailure | undefined;
+  /**
+   * True once an edit was dropped because the codec could not represent it.
+   *
+   * That loss is permanent, so it outlives the next successful write: a clean
+   * append must not hide the fact that something the user drew never reached
+   * disk. Only a reload clears it, by starting a new service.
+   */
+  private lostEdits = false;
+  /**
+   * True when the last *append* failed, as opposed to an edit being dropped.
+   *
+   * `flush` stops looping on a failed write (a retry would spin on a full disk),
+   * but a dropped edit is not a failed write: the bytes that could be encoded
+   * did reach disk, and the edits recorded during them still have to follow.
+   */
+  private writeFailed = false;
+  private readonly saveListeners = new Set<(failure: SaveFailure | undefined) => void>();
   private recoveredEdits = 0;
 
   constructor(options: PersistenceServiceOptions) {
@@ -117,7 +135,7 @@ export class PersistenceService {
       return 0;
     }
     // `poll` cannot await I/O without blocking the frame; the write records its
-    // own failure on `lastError` for the save indicator and the next flush.
+    // own failure on the save status for the banner and the next flush.
     void this.beginWrite();
     return 1;
   }
@@ -172,7 +190,7 @@ export class PersistenceService {
    * does not have yet. Edits recorded during that write are flushed next, so a
    * resolved promise means the buffer was empty when it was last checked. A
    * failed write stops the loop after restoring its records; the error is on
-   * {@link lastError} for the save indicator, and the next flush or debounced
+   * {@link lastFailure} for the banner, and the next flush or debounced
    * poll is the retry.
    *
    * @returns A promise that settles when the buffered writes are done or one has
@@ -189,9 +207,10 @@ export class PersistenceService {
         }
         await this.beginWrite();
       }
-      // A failure has already restored its records to the buffer. Retrying here
-      // would spin on a full disk; the next flush or debounced poll is the retry.
-      if (this.lastErrorValue !== undefined) {
+      // A failed write has already restored its records to the buffer. Retrying
+      // here would spin on a full disk; the next flush or debounced poll is the
+      // retry.
+      if (this.writeFailed) {
         return;
       }
     }
@@ -226,13 +245,35 @@ export class PersistenceService {
     return this.durableLsn;
   }
 
-  /** The last write failure's message, for the user-facing save indicator. */
-  lastError(): string | undefined {
-    return this.lastErrorValue;
+  /**
+   * Why the last autosave did not reach disk, or `undefined` when it did.
+   *
+   * This is what the app's save banner reads: a failed save must be visible the
+   * moment it happens, not only in the console an iPad does not have.
+   */
+  lastFailure(): SaveFailure | undefined {
+    return this.lastFailureValue;
   }
 
   /**
-   * Records a failed checkpoint for the same save indicator a failed append uses.
+   * Subscribes to save failures and their recovery.
+   *
+   * Listeners see every change of {@link lastFailure} — a new failure, and
+   * `undefined` when a later write lands cleanly. Not called per frame: an
+   * autosave writes at most once per debounce window.
+   *
+   * @param listener - Called with the current failure, or `undefined` on recovery.
+   * @returns A function that stops the subscription.
+   */
+  subscribeSaveFailures(listener: (failure: SaveFailure | undefined) => void): () => void {
+    this.saveListeners.add(listener);
+    return () => {
+      this.saveListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Records a failed checkpoint for the same banner a failed append reports to.
    *
    * The checkpoint lane is part of autosave's durability story, so a failure
    * there must reach the user through one vocabulary rather than disappearing
@@ -241,7 +282,41 @@ export class PersistenceService {
    * @param error - The failure the checkpoint sink rejected with.
    */
   noteCheckpointFailure(error: unknown): void {
-    this.lastErrorValue = error instanceof Error ? error.message : String(error);
+    this.fail(toSaveFailure(error));
+  }
+
+  /**
+   * Records a failure and tells the subscribers, when it is news.
+   *
+   * Deduplicated by value: a full disk fails every retry, and re-rendering the
+   * banner with the same sentence would be churn on a frame budget.
+   */
+  private fail(failure: SaveFailure): void {
+    if (failure.code === 'PERSIST_ENCODE_FAILED') {
+      this.lostEdits = true;
+    }
+    this.setFailure(failure);
+  }
+
+  /** Reports the recovery of a write that landed cleanly, unless edits were lost. */
+  private settle(): void {
+    if (this.lostEdits) {
+      return;
+    }
+    this.setFailure(undefined);
+  }
+
+  private setFailure(failure: SaveFailure | undefined): void {
+    const changed =
+      this.lastFailureValue?.code !== failure?.code ||
+      this.lastFailureValue?.detail !== failure?.detail;
+    this.lastFailureValue = failure;
+    if (!changed) {
+      return;
+    }
+    for (const listener of this.saveListeners) {
+      listener(failure);
+    }
   }
 
   /**
@@ -316,7 +391,17 @@ export class PersistenceService {
    */
   private async startWrite(): Promise<void> {
     const snapshot = this.journal.take();
+    if (snapshot.rejected.length > 0) {
+      // This build cannot encode the edit, so writing it again can never
+      // succeed. Report it and keep going with the rest of the burst: a record
+      // that fails to encode used to stop every later edit from being saved.
+      this.fail({
+        code: 'PERSIST_ENCODE_FAILED',
+        detail: `journal record ${String(snapshot.rejected[0]?.sequence)} could not be encoded`,
+      });
+    }
     if (snapshot.bytes.byteLength === 0) {
+      this.writeFailed = false;
       return;
     }
     this.inFlight = true;
@@ -333,12 +418,14 @@ export class PersistenceService {
       if (this.journal.isEmpty()) {
         this.lastEditAtMs = undefined;
       }
-      this.lastErrorValue = undefined;
+      this.writeFailed = false;
+      this.settle();
     } catch (error) {
       // The buffer was drained by `take`; put the same records back so the next
       // flush retries them under their original LSNs.
       this.journal.restore(snapshot.records);
-      this.lastErrorValue = error instanceof Error ? error.message : String(error);
+      this.writeFailed = true;
+      this.fail(toSaveFailure(error));
     } finally {
       this.inFlight = false;
     }

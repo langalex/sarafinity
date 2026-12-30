@@ -21,6 +21,20 @@ function stroke(id: string): PenStroke {
   };
 }
 
+/** A stroke the format refuses: one point past the cap. */
+function oversizedStroke(id: string): PenStroke {
+  const count = 10_001;
+  return {
+    ...stroke(id),
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array(count),
+      ys: new Float32Array(count),
+      pressure: null,
+    },
+  };
+}
+
 describe('JournalBuffer', () => {
   it('starts empty with the initial LSN', () => {
     const buffer = new JournalBuffer(5);
@@ -88,5 +102,32 @@ describe('JournalBuffer', () => {
     const retried = buffer.take();
     expect(retried.journalLsn).toBe(snapshot.journalLsn);
     expect(decodeJournal(retried.bytes).records.map((record) => record.sequence)).toEqual([1]);
+  });
+
+  it('sets aside a record it cannot encode so the rest of the burst still reaches disk', () => {
+    // A stroke above the format's vertex cap cannot be framed, and throwing out
+    // of `take` used to leave it at the head of the queue for ever: every later
+    // edit failed to encode with it, so nothing drawn after it was ever saved.
+    const buffer = new JournalBuffer(0);
+    buffer.append({ kind: 'add', object: stroke('first') });
+    buffer.append({ kind: 'add', object: oversizedStroke('oversized') });
+    buffer.append({ kind: 'remove', id: objectId('last') });
+
+    const snapshot = buffer.take();
+
+    expect(snapshot.rejected.map((record) => record.sequence)).toEqual([2]);
+    expect(decodeJournal(snapshot.bytes).records.map((record) => record.sequence)).toEqual([1, 3]);
+    expect(buffer.isEmpty()).toBe(true);
+  });
+
+  it('reports an unencodable record without bytes to write', () => {
+    const buffer = new JournalBuffer(0);
+    buffer.append({ kind: 'add', object: oversizedStroke('oversized') });
+
+    const snapshot = buffer.take();
+
+    expect(snapshot.bytes.byteLength).toBe(0);
+    expect(snapshot.rejected).toHaveLength(1);
+    expect(buffer.pendingCount()).toBe(0);
   });
 });

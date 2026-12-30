@@ -29,9 +29,13 @@ export {
   FileParseError,
   StorageAccessError,
   formatFileError,
+  formatSaveError,
   isRecoverableParseError,
+  toSaveFailure,
   type FileErrorCode,
   type FileParseErrorCode,
+  type SaveErrorCode,
+  type SaveFailure,
   type StorageErrorCode,
 } from './format/errors.ts';
 export {
