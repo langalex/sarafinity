@@ -98,8 +98,16 @@ const RESAMPLE_STEP_PX = 1;
  * pipeline would.
  */
 export const DEFAULT_WORLD_PER_PX = 1;
-/** Plan §6.6: a stroke may carry at most 10k points. */
-const MAX_VERTICES = 10_000;
+/**
+ * Plan §6.6: a stroke may carry at most 10k points.
+ *
+ * Exported because the stored geometry is only as useful as the file format's
+ * ability to hold it: `persist/format/object-codec.ts` refuses a stroke above the
+ * same limit, and a stroke this builder emits above it draws on screen and then
+ * cannot be journaled. That mismatch lost ink once; the cap is enforced here so
+ * the two cannot disagree (`buildPenStroke` caps the resampled path).
+ */
+export const MAX_STROKE_VERTICES = 10_000;
 
 /** A thinned polyline: positions and the pressure channel share indices. */
 interface Polyline {
@@ -133,23 +141,7 @@ export function buildPenStroke(
     throw new RangeError('pen stroke needs at least two distinct samples');
   }
 
-  // Smooth *then* resample (plan §7.1 orders them this way for a reason).
-  // Resampling first turns the corner into a single vertex among collinear
-  // neighbours, and a spline through collinear points is a straight line — the
-  // stroke keeps its exact right angle and smoothing silently does nothing.
-  const channels = splitChannels(
-    interleave(thinned.xs, thinned.ys, thinned.pressures),
-    thinned.pressures === undefined ? 2 : 3,
-  );
-  const smoothed = mergeChannels(catmullRomChannels(channels, SMOOTH_SUBDIVISIONS));
-  const geometry = toGeometry(
-    resampleUniform({
-      points: positionsOf(smoothed, thinned.pressures === undefined ? 2 : 3),
-      ...(thinned.pressures === undefined ? {} : { pressures: pressuresOf(smoothed, 3) }),
-      stepWorld: resampleStep(thinned, worldPerPx),
-    }),
-    thinned.pressures !== undefined,
-  );
+  const geometry = buildGeometry(thinned, worldPerPx);
   // Build the outline in **stroke-local** coordinates (ADR 0012). The outlineer
   // treats a chord shorter than a magnitude-relative float32 noise floor as
   // directionless; fed absolute world coordinates at 1e6 that floor is ~0.5
@@ -181,6 +173,36 @@ export function buildPenStroke(
     seed: options.seed,
     geometry,
   };
+}
+
+/**
+ * Smooths, resamples, caps, and rebases the thinned path into stored geometry.
+ *
+ * Split from {@link buildPenStroke} for the AGENTS.md §6 function-size limit, and
+ * because this is the pipeline the plan §7.1 describes as one sequence: the order
+ * matters, and nothing here needs the stroke's identity or style.
+ *
+ * @param thinned - The de-noised samples, positions and pressure sharing indices.
+ * @param worldPerPx - The commit-time screen scale, already validated.
+ * @returns SoA geometry rebased onto the stroke's own origin.
+ */
+function buildGeometry(thinned: Polyline, worldPerPx: number): StrokeGeometry {
+  const channelCount = thinned.pressures === undefined ? 2 : 3;
+  // Smooth *then* resample (plan §7.1 orders them this way for a reason).
+  // Resampling first turns the corner into a single vertex among collinear
+  // neighbours, and a spline through collinear points is a straight line — the
+  // stroke keeps its exact right angle and smoothing silently does nothing.
+  const channels = splitChannels(
+    interleave(thinned.xs, thinned.ys, thinned.pressures),
+    channelCount,
+  );
+  const smoothed = mergeChannels(catmullRomChannels(channels, SMOOTH_SUBDIVISIONS));
+  const resampled = resampleUniform({
+    points: positionsOf(smoothed, channelCount),
+    ...(thinned.pressures === undefined ? {} : { pressures: pressuresOf(smoothed, 3) }),
+    stepWorld: resampleStep(thinned, worldPerPx),
+  });
+  return toGeometry(capVertices(resampled, channelCount), thinned.pressures !== undefined);
 }
 
 /**
@@ -277,7 +299,7 @@ function resampleStep(polyline: Polyline, worldPerPx: number): number {
       (polyline.ys[index] ?? 0) - (polyline.ys[index - 1] ?? 0),
     );
   }
-  return Math.max(RESAMPLE_STEP_PX * worldPerPx, length / MAX_VERTICES);
+  return Math.max(RESAMPLE_STEP_PX * worldPerPx, length / MAX_STROKE_VERTICES);
 }
 
 /** Subdivision factor of the smoothing spline; 4 is smooth at a 1-unit resample. */
@@ -336,6 +358,41 @@ function pressuresOf(source: readonly number[], channelCount: number): number[] 
     output.push(source[index] ?? 0);
   }
   return output;
+}
+
+/**
+ * Trims a resampled path to {@link MAX_STROKE_VERTICES} points.
+ *
+ * The resample step already widens for a long gesture, but it is computed from
+ * the *thinned* polyline's length and applied to the *smoothed* one, whose
+ * spline is slightly longer, and the first and last samples are emitted on top
+ * of the budget. The result was 10 001 points for a long stroke — one over the
+ * cap the file format accepts, so the stroke drew and could not be saved.
+ *
+ * Decimation, not truncation: the last point is the pen lift, and dropping it
+ * shortens the stroke the user watched themselves draw (the same reason
+ * `resampleStep` widens the step instead of cutting the tail). Every `stride`-th
+ * point is kept plus the final one, so a capped stroke is the same shape at a
+ * coarser vertex spacing.
+ *
+ * @param points - Interleaved points at `channelCount` values each.
+ * @param channelCount - 2 for positions only, 3 with a pressure channel.
+ * @returns The same array when it is already under the cap, else a decimated one.
+ */
+function capVertices(points: readonly number[], channelCount: number): readonly number[] {
+  const count = Math.floor(points.length / channelCount);
+  if (count <= MAX_STROKE_VERTICES) {
+    return points;
+  }
+  const step = (count - 1) / (MAX_STROKE_VERTICES - 1);
+  const capped: number[] = [];
+  for (let index = 0; index < MAX_STROKE_VERTICES; index += 1) {
+    // `step` is above 1 here, so consecutive rounded indices strictly increase:
+    // no point is emitted twice and no vertex is skipped out of order.
+    const source = Math.round(index * step) * channelCount;
+    capped.push(...points.slice(source, source + channelCount));
+  }
+  return capped;
 }
 
 /**

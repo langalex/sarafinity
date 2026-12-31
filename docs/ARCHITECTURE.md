@@ -100,6 +100,7 @@ index.html
        ├─ src/app/drawing.ts    the drawing session: scene, tool, commit path
        ├─ src/app/document-boot.ts  pick a document: route id, last access, or first
        ├─ src/app/document-session.ts  open/create + autosave for one file
+       ├─ src/app/save-status.ts       the one "is my drawing being saved?" state
        ├─ src/app/drawing-persistence.ts  lifecycle flush + gallery preview capture
        ├─ src/app/open-view.ts  frames a loaded drawing in the viewport
        ├─ src/app/gallery-app.ts  the gallery route: catalog, cards, delete, new
@@ -420,6 +421,7 @@ The pieces and their responsibilities:
 | `gallery-screen.ts`, `gallery-card.ts` | the gallery route's DOM: header, status, card grid, dates, the preview as the open control, New, and the card-local two-step delete |
 | `gallery-types.ts` | the gallery's view models and callbacks, shared by screen and cards |
 | `install-hint.ts` | the dismissible Add to Home Screen note: iOS-Safari detection, standalone exclusion, and the plain-DOM banner (ADR 0024) |
+| `save-error-banner.ts` | the alert that says the drawing is not being stored: `role="alert"`, top-centre, no pointer target, hidden while saves land (ADR 0025) |
 
 All of it is plain DOM rather than Svelte, for the same reason the perf HUD is:
 it is static chrome, not reactive scene state, and keeping it out of any framework
@@ -547,7 +549,7 @@ is armed, the preview is disabled and only **Delete?** and **Cancel** are shown,
 so the image cannot be opened by mistake.
 
 Leaving the drawing for the gallery calls `drawing-persistence.ts`, which waits
-for boot, flushes the journal, checks the service's `lastError` (a failed append
+for boot, flushes the journal, checks the service's save status (a failed append
 resolves `flush()` rather than rejecting), and then renders and stores a preview.
 A failed save navigates with `saveFailed=1` so the gallery can say the last
 changes may not have reached disk; a failed preview write is swallowed and leaves
@@ -556,7 +558,7 @@ the previous preview in place.
 The hand-off is failure-safe by contract. It awaits the flush, which joins any
 write already in flight and loops until the buffer is empty, and it always
 releases the document and catalog handles afterwards — a checkpoint that started
-after the flush and then failed is recorded on `lastError`, not rethrown, so
+after the flush and then failed is recorded on the save status, not rethrown, so
 `releaseFiles` cannot strand the page on an inert canvas. The Images handler is
 latched: a second tap while the first hand-off is running is ignored instead of
 flushing the same journal and releasing the same files twice. Navigation happens
@@ -599,7 +601,7 @@ and nothing in the scene reaches toward rendering, UI, or persistence.
 | `pen/resample.ts` | uniform arc-length resampling |
 | `pen/outline.ts` | variable-width closed outline polygon; pressure, taper, and the calligraphic nib (`widthFactorAt`) as the width laws |
 | `presets.ts` | the pen presets (ink, pencil, marker, nib) as data: opacity, blend, pressure floor, and the nib face |
-| `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke` |
+| `pen/stroke.ts` | the pipeline entry point: samples → `PenStroke`, capped at `MAX_STROKE_VERTICES` |
 | `hit-test.ts` | exact probe-vs-ink distance test, plus the query rect that feeds it |
 
 Load-bearing rules:
@@ -686,8 +688,8 @@ that implements it.
 | `format/journal.ts` | per-record framing with a torn-tail rule |
 | `format/container.ts`, `open.ts` | build/parse the whole file; the summary-first open index |
 | `format/errors.ts` | typed `FileParseError`/`StorageAccessError` and user-facing messages |
-| `journal/journal-buffer.ts` | pending records + LSN assignment + a failed-write restore |
-| `service.ts` | autosave policy: debounce, retry, checkpoint trigger, recovery count |
+| `journal/journal-buffer.ts` | pending records + LSN assignment + a failed-write restore; an unencodable record is set aside, not thrown |
+| `service.ts` | autosave policy: debounce, retry, checkpoint trigger, recovery count, and the `SaveFailure` state the banner reads |
 | `snapshot.ts` | the scene↔container bridge (only file that knows both worlds) |
 | `style-guard.ts` | "does this op need a checkpoint before it can be journaled?" |
 | `document-store.ts` | create / open / append / checkpoint over an `IoClient` |
@@ -711,7 +713,23 @@ Load-bearing rules:
   the buffer is empty, so an edit recorded while the append was pending is
   included before it resolves. A failed write restores its records and stops the
   loop (a retry would spin on a full disk); the next flush or debounced poll is
-  the retry, and the error stays on `lastError`.
+  the retry, and the failure stays in the service's save status.
+- **A save failure is visible, and it cannot be caused by one bad edit.** The
+  service reports `SaveFailure` (`{ code, detail }`) through
+  `subscribeSaveFailures`, and the drawing route's banner renders
+  `formatSaveError(code)` the moment one arrives; a later write that lands
+  reports `undefined` and hides it. A failed boot reports into the same state
+  (`app/save-status.ts`), because "nothing is being stored at all" is the worse
+  case. `JournalBuffer.take()` frames each record separately and returns the ones
+  the codec refuses, so a record this build cannot encode becomes a reported
+  `PERSIST_ENCODE_FAILED` — sticky, because that edit is lost — instead of a
+  throw that blocks every later edit. Before this, one over-cap stroke left the
+  queue permanently unencodable and silently dropped everything drawn after it
+  (ADR 0025).
+- **The stroke cap is the format's cap.** `scene` may not import `persist`, so
+  `MAX_STROKE_VERTICES` and `MAX_STROKE_POINTS` are separate constants; the
+  builder caps the resampled path and a persist test asserts the two numbers
+  agree, so the builder cannot produce ink the file refuses.
 - **The footer offset is derived, not scanned.** It is `64 + frameLength(meta)`,
   so a wrong header pointer is recoverable by arithmetic instead of a backward
   scan that a large journal would defeat.

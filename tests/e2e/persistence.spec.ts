@@ -146,3 +146,32 @@ test('a fresh origin starts with an empty document and no errors', async ({ page
   expect(await inkPixelCount(page)).toBeLessThan(10);
   expect(errors, errors.join('\n')).toEqual([]);
 });
+
+test('says nothing about saving while saves are landing', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('canvas[data-layer="scene"]')).toBeVisible();
+  // The save banner is a failure report, not chrome: a healthy session must not
+  // see it at all (ADR 0025). Its absence here is what keeps a stuck banner from
+  // covering the canvas for the whole session.
+  await expect(page.locator('.save-error-banner')).toBeHidden();
+});
+
+test('says the drawing is not being saved when the file is held by another page', async ({
+  context,
+}) => {
+  // Two pages of one origin cannot both hold an OPFS access handle on the same
+  // document: the second boot is refused with STORAGE_LOCKED. That used to leave
+  // the canvas fully editable with nothing reaching disk and no message at all.
+  const holder = await context.newPage();
+  await holder.goto('/');
+  await expect(holder.locator('canvas[data-layer="scene"]')).toBeVisible();
+  await waitForSavedDocument(holder);
+
+  const blocked = await context.newPage();
+  await blocked.goto('/');
+
+  const banner = blocked.locator('.save-error-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('Not saved');
+  await expect(banner).toHaveAttribute('role', 'alert');
+});

@@ -25,6 +25,18 @@ ULID file name. The `.srfn` artwork is the source of truth; the gallery's
 `catalog.json` only holds dates and previews, so losing it costs
 metadata rather than drawings (ADR 0018).
 
+## Saving
+
+The app saves as you draw: edits are journaled to the current image a fraction
+of a second after each stroke, and the journal is compacted when the app is idle.
+There is no Save button and nothing to sync.
+
+If a save cannot land — the device is out of space, storage is blocked, the file
+is held by another tab, or the drawing could not be opened at all — a red banner
+appears at the top of the canvas and stays until saving works again. It is not
+hidden behind a gesture: work that is not being stored must be visible the
+moment it happens (ADR 0025).
+
 ## Installing on an iPad
 
 Safari has no install prompt on iPadOS. The first time the app opens there, a

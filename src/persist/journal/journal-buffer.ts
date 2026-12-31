@@ -17,7 +17,7 @@
  */
 
 import type { SceneOp } from '../../scene/index.ts';
-import { encodeJournalRecords, type JournalRecord } from '../format/journal.ts';
+import { encodeJournalRecord, type JournalRecord } from '../format/journal.ts';
 
 /** Approximate framing cost per record: length(4) + crc(4). */
 const FRAMING_BYTES = 8;
@@ -97,16 +97,25 @@ export class JournalBuffer {
   /**
    * Encodes every pending record and clears the buffer.
    *
-   * @returns A snapshot: the framed bytes plus the records they encode, so a
-   *   failed write can put the same ops back without decoding the bytes again.
+   * A record the codec refuses is not returned in `bytes` or in `records`: it is
+   * reported in {@link JournalSnapshot.rejected} so the caller can tell the user.
+   * Setting it aside instead of letting it throw is what keeps one
+   * unrepresentable edit from stopping every edit after it — such a record used
+   * to block the head of this queue for ever, and nothing drawn after it was
+   * ever saved.
+   *
+   * @returns A snapshot: the framed bytes, the records they encode, the records
+   *   that could not be encoded, and the LSN they hold.
    */
   take(): JournalSnapshot {
     if (this.records.length === 0) {
-      return { bytes: new Uint8Array(0), records: [], journalLsn: this.lsn };
+      return { bytes: new Uint8Array(0), records: [], rejected: [], journalLsn: this.lsn };
     }
+    const { bytes, encoded, rejected } = encodeEncodable(this.records);
     const snapshot: JournalSnapshot = {
-      bytes: encodeJournalRecords(this.records),
-      records: [...this.records],
+      bytes,
+      records: encoded,
+      rejected,
       journalLsn: this.lsn,
     };
     this.records.length = 0;
@@ -138,9 +147,58 @@ export class JournalBuffer {
 /** The result of draining the buffer. */
 export interface JournalSnapshot {
   readonly bytes: Uint8Array;
+  /** The records `bytes` encodes, in the order they were appended. */
   readonly records: readonly JournalRecord[];
-  /** The highest LSN in the snapshot. */
+  /**
+   * Records this build cannot encode, and which therefore did not reach disk.
+   *
+   * Empty in practice: the scene caps a stroke at the format's vertex limit.
+   * Reported rather than thrown so the caller can surface them as a save
+   * failure instead of retrying them — and failing — for ever.
+   */
+  readonly rejected: readonly JournalRecord[];
+  /** The highest LSN in the buffer, including the rejected records. */
   readonly journalLsn: number;
+}
+
+/**
+ * Frames the records it can and sets the rest aside.
+ *
+ * Concatenation happens here rather than through `encodeJournalRecords` because
+ * each record has to be framed on its own: one unencodable op must not take the
+ * whole burst down with it.
+ *
+ * @param records - The pending records, oldest first.
+ * @returns The framed bytes, the records they encode, and the refused ones.
+ */
+function encodeEncodable(records: readonly JournalRecord[]): {
+  readonly bytes: Uint8Array;
+  readonly encoded: readonly JournalRecord[];
+  readonly rejected: readonly JournalRecord[];
+} {
+  const chunks: Uint8Array[] = [];
+  const encoded: JournalRecord[] = [];
+  const rejected: JournalRecord[] = [];
+  let total = 0;
+  for (const record of records) {
+    try {
+      const framed = encodeJournalRecord(record);
+      chunks.push(framed);
+      encoded.push(record);
+      total += framed.byteLength;
+    } catch {
+      // The op is not representable in this format version. It becomes a
+      // reported failure, not a thrown one: see `JournalSnapshot.rejected`.
+      rejected.push(record);
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, encoded, rejected };
 }
 
 /** A rough byte estimate for one op; see the class comment on accuracy. */

@@ -17,6 +17,7 @@ import {
   CATALOG_FILE_NAME,
   DocumentCatalog,
   DocumentStore,
+  StorageAccessError,
   parseCatalog,
 } from '../persist/index.ts';
 
@@ -25,6 +26,8 @@ class MemoryIo implements IoClient {
   readonly files = new Map<string, Uint8Array>();
   /** File names whose next append rejects, to simulate a full disk. */
   readonly failingAppends = new Set<string>();
+  /** When set, `exists` rejects with it, so boot cannot open a document. */
+  failingExists: StorageAccessError | undefined;
   /** File names whose next append waits for the test to release it. */
   readonly appendGates = new Map<string, Promise<void>>();
   /** File names the app explicitly released. */
@@ -88,6 +91,9 @@ class MemoryIo implements IoClient {
   }
 
   async exists(document: { name: string }): Promise<boolean> {
+    if (this.failingExists !== undefined) {
+      throw this.failingExists;
+    }
     return this.files.has(document.name);
   }
 
@@ -477,5 +483,91 @@ describe('attachDrawingPersistence', () => {
     handle.dispose();
 
     expect(io.disposed).toBe(false);
+  });
+});
+
+describe('attachDrawingPersistence save status', () => {
+  it('says the drawing is unsaved when no document could be opened', async () => {
+    const io = new MemoryIo();
+    io.failingExists = new StorageAccessError('STORAGE_LOCKED', 'held by the previous page');
+    const drawing = scene();
+
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      createNew: true,
+      now: () => 0,
+      wallClock: () => 500,
+    });
+
+    // Boot has no caller to return a rejection to; the status is how the route
+    // learns that nothing this session draws will reach disk.
+    expect(await handle.prepareForGallery()).toBe(true);
+    expect(handle.saves.current()).toEqual({
+      code: 'STORAGE_LOCKED',
+      detail: 'held by the previous page',
+    });
+    handle.dispose();
+  });
+
+  it('reports a failed append as soon as the debounced write runs', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    const clock = { nowMs: 0 };
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => clock.nowMs,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+    await handle.prepareForGallery();
+
+    drawing.store.add(stroke('after-boot'));
+    io.failingAppends.add('doc-a.srfn');
+    clock.nowMs += 1_000;
+    expect(handle.poll()).toBe(1);
+    await settleMicrotasks();
+
+    expect(handle.saves.current()?.code).toBe('STORAGE_IO_FAILED');
+    handle.dispose();
+  });
+
+  it('clears the status once a later append reaches disk', async () => {
+    const io = new MemoryIo();
+    await seedDocument(io, 'doc-a');
+    const drawing = scene();
+    const clock = { nowMs: 0 };
+    const handle = attachDrawingPersistence({
+      drawing,
+      scheduler: { requestFrame: () => undefined },
+      io,
+      requestedDocumentId: 'doc-a',
+      now: () => clock.nowMs,
+      wallClock: () => 500,
+      renderPreview: () => 'data:image/jpeg;base64,PREVIEW',
+    });
+    await handle.prepareForGallery();
+    const seen: (string | undefined)[] = [];
+    handle.saves.subscribe((failure) => seen.push(failure?.code));
+
+    drawing.store.add(stroke('unsaved'));
+    io.failingAppends.add('doc-a.srfn');
+    clock.nowMs += 1_000;
+    handle.poll();
+    await settleMicrotasks();
+    io.failingAppends.delete('doc-a.srfn');
+    clock.nowMs += 1_000;
+    handle.poll();
+    await settleMicrotasks();
+
+    expect(seen).toEqual(['STORAGE_IO_FAILED', undefined]);
+    expect(handle.saves.current()).toBeUndefined();
+    handle.dispose();
   });
 });

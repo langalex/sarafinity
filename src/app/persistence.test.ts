@@ -327,7 +327,10 @@ describe('createPersistence style checkpoint', () => {
     // save path logs it) as well as to the save-indicator error state.
     io.failNextOpen = true;
     await expect(persistence.flush()).rejects.toThrow(/storage unavailable/);
-    expect(persistence.lastError()).toBe('storage unavailable');
+    expect(persistence.lastFailure()).toEqual({
+      code: 'STORAGE_IO_FAILED',
+      detail: 'storage unavailable',
+    });
     // A retry reaches disk, and the file resolves the stroke's style row.
     await persistence.flush();
     await persistence.whenIdle();
@@ -371,7 +374,7 @@ describe('createPersistence style checkpoint', () => {
     // indicator, so idle must not rethrow it and abort the close/navigation.
     expect(persistence.poll()).toBe(1);
     await expect(persistence.whenIdle()).resolves.toBeUndefined();
-    expect(persistence.lastError()).toBe('storage unavailable');
+    expect(persistence.lastFailure()?.detail).toBe('storage unavailable');
     expect(persistence.isWriting()).toBe(false);
   });
 

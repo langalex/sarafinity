@@ -59,6 +59,14 @@ export {
   type GalleryButtonOptions,
 } from './gallery-button.ts';
 export {
+  SAVE_ERROR_BANNER_LABEL,
+  mountSaveErrorBanner,
+  watchSaveError,
+  type SaveErrorBannerHandle,
+  type SaveErrorBannerOptions,
+  type SaveErrorStatusView,
+} from './save-error-banner.ts';
+export {
   mountInstallHint,
   readInstallHintEnvironment,
   shouldShowInstallHint,

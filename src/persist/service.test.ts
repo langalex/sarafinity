@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import { PersistenceService } from './service.ts';
 import type { PersistenceSink, SinkWrite } from './service.ts';
 import { JournalBuffer } from './journal/journal-buffer.ts';
+import { decodeJournal } from './format/journal.ts';
+import type { SaveFailure } from './format/errors.ts';
 import { layerId, objectId, type PenStroke } from '../scene/index.ts';
 
 function stroke(id: string): PenStroke {
@@ -144,7 +146,7 @@ describe('PersistenceService flush', () => {
     sink.failNext = true;
     await service.flush();
     expect(sink.writes).toHaveLength(0);
-    expect(service.lastError()).toBeDefined();
+    expect(service.lastFailure()).toBeDefined();
     await service.flush();
     // The op was not lost: the failed flush restored it to the buffer.
     expect(sink.writes).toHaveLength(1);
@@ -274,7 +276,7 @@ describe('PersistenceService overlapping writes', () => {
     await settleMicrotasks();
     sink.releaseNext('fail');
     await first;
-    expect(service.lastError()).toBeDefined();
+    expect(service.lastFailure()).toBeDefined();
 
     // The records are back in the buffer for the next explicit flush; a flush
     // that has just failed must not immediately retry them in a loop.
@@ -351,5 +353,123 @@ describe('PersistenceService recovery notice', () => {
     service.noteRecovered(2);
     service.noteRecovered(1);
     expect(service.takeRecoveryNotice()).toBe(3);
+  });
+});
+
+/** A stroke one point past the format's cap: the codec refuses it. */
+function oversizedStroke(id: string): PenStroke {
+  const count = 10_001;
+  return {
+    ...stroke(id),
+    geometry: {
+      origin: { xWorld: 0, yWorld: 0 },
+      xs: new Float32Array(count),
+      ys: new Float32Array(count),
+      pressure: null,
+    },
+  };
+}
+
+describe('PersistenceService save failures', () => {
+  it('reports a failed append and reports the recovery on the next write', async () => {
+    const { service, sink } = harness();
+    const seen: (SaveFailure | undefined)[] = [];
+    service.subscribeSaveFailures((failure) => seen.push(failure));
+
+    service.record({ kind: 'add', object: stroke('a') });
+    sink.failNext = true;
+    await service.flush();
+    expect(service.lastFailure()?.code).toBe('STORAGE_IO_FAILED');
+
+    await service.flush();
+    expect(service.lastFailure()).toBeUndefined();
+    expect(seen.map((failure) => failure?.code)).toEqual(['STORAGE_IO_FAILED', undefined]);
+  });
+
+  it('reports an unencodable edit instead of throwing out of the frame body', async () => {
+    const { service, clock } = harness();
+    service.record({ kind: 'add', object: oversizedStroke('oversized') });
+    clock.nowMs = 1_000;
+
+    // `poll` is called from the frame body: a rejection here is an unhandled one,
+    // which is how the failure reached the debug panel instead of the user.
+    expect(service.poll()).toBe(1);
+    await settleMicrotasks();
+
+    const failure = service.lastFailure();
+    expect(failure?.code).toBe('PERSIST_ENCODE_FAILED');
+    // The detail names the record for the log; the banner uses the code alone.
+    expect(failure?.detail).toContain('record');
+  });
+
+  it('still saves the edits recorded after an unencodable one', async () => {
+    const { service, sink } = harness();
+    service.record({ kind: 'add', object: oversizedStroke('oversized') });
+    service.record({ kind: 'add', object: stroke('after') });
+
+    await service.flush();
+
+    const written = sink.writes.flatMap((write) => decodeJournal(write.bytes).records);
+    expect(written.map((record) => record.sequence)).toEqual([2]);
+    expect(written[0]?.op.kind === 'add' ? written[0].op.object.id : '').toBe('after');
+  });
+
+  it('keeps the encode failure visible after a later successful write', async () => {
+    const { service } = harness();
+    service.record({ kind: 'add', object: oversizedStroke('oversized') });
+    await service.flush();
+    service.record({ kind: 'add', object: stroke('after') });
+    await service.flush();
+
+    // The dropped edit is lost for good; a clean write must not hide that.
+    expect(service.lastFailure()?.code).toBe('PERSIST_ENCODE_FAILED');
+  });
+
+  it('reports a checkpoint failure to the same subscribers', () => {
+    const { service } = harness();
+    const seen: (SaveFailure | undefined)[] = [];
+    service.subscribeSaveFailures((failure) => seen.push(failure));
+
+    service.noteCheckpointFailure(new Error('disk full'));
+
+    expect(seen.map((failure) => failure?.code)).toEqual(['STORAGE_IO_FAILED']);
+    expect(service.lastFailure()?.detail).toBe('disk full');
+  });
+
+  it('drops every listener on dispose of the subscription', () => {
+    const { service } = harness();
+    const seen: (SaveFailure | undefined)[] = [];
+    const detach = service.subscribeSaveFailures((failure) => seen.push(failure));
+    detach();
+    service.noteCheckpointFailure(new Error('disk full'));
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('PersistenceService after a lost edit', () => {
+  it('still drains edits recorded while the next write was in flight', async () => {
+    // The lost edit must not turn into a second, silent stall: the flush loop
+    // stops for a *failed write*, not for a record the codec dropped.
+    const sink = new GatedSink();
+    const clock = { nowMs: 0 };
+    const service = new PersistenceService({
+      sink,
+      journal: new JournalBuffer(0),
+      now: () => clock.nowMs,
+    });
+    service.record({ kind: 'add', object: oversizedStroke('oversized') });
+    service.record({ kind: 'add', object: stroke('first') });
+
+    const flush = service.flush();
+    await settleMicrotasks();
+    service.record({ kind: 'add', object: stroke('during') });
+    sink.releaseNext();
+    await settleMicrotasks();
+    sink.releaseNext();
+    await flush;
+
+    const written = sink.writes.flatMap((write) => decodeJournal(write.bytes).records);
+    expect(written.map((record) => record.sequence)).toEqual([2, 3]);
+    expect(service.lastFailure()?.code).toBe('PERSIST_ENCODE_FAILED');
   });
 });
