@@ -389,7 +389,9 @@ newest-first directly below the HUD, sharing its top-right corner. Capture is in
 `main.ts` before either route runs, so a boot failure is recorded too, but the
 panel itself is mounted only on the drawing route — errors never cover the canvas
 unless the user asked for the diagnostics. The panel writes only when an entry arrives, and
-its Clear button is 48 pt like every other control.
+its Clear button is 48 pt like every other control. It is also the one part of
+the app whose text stays selectable: the document baseline disables selection
+everywhere except here, so an entry can be copied into a bug report (ADR 0026).
 
 The generator deliberately spreads geometry over a configurable area. The M0-2
 spike confined every stroke to a single 512-unit square, so it measured one
@@ -462,6 +464,14 @@ layout. The guard cancels two-finger touch moves, Safari's `gesture*` events,
 ctrl/⌘+wheel, and ctrl/⌘+`+`/`-`/`0`; the CSS baseline uses `pan-x pan-y` so
 single-finger scrolling still works. Unmodified `+`/`-`/`0` remain the canvas's
 own zoom. ADR 0023 records the accessibility trade-off.
+
+The same baseline in `index.html` declares `user-select: none` on `html, body`.
+The chrome mounts beside the shell rather than inside it, so a rule on the canvas
+container never reached the palette, the chip, the bars, or the gallery — and a
+stylus drag that started on a label selected a fragment of it, raising iOS's
+magnifier and callout over the drawing. One document rule covers every route and
+every overlay that mounts later; the debug error panel sets `user-select: text`
+on itself because copying a failure out is what it is for (ADR 0026).
 
 `drawing.ts` builds the drawing session and exposes the two things the app needs —
 a tool router for input and a `DrawingSession` for the frame body. Its rules:

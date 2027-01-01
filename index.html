@@ -24,6 +24,12 @@
         overflow: hidden;
         overscroll-behavior: none;
         touch-action: pan-x pan-y;
+        /* Nothing in the app is meant to be copied: a drag across a label is a
+           stray gesture from a pen, and on iOS it raises the magnifier and the
+           callout menu over the drawing. The debug error panel opts back in,
+           because its text is the one thing worth copying out (ADR 0026). */
+        -webkit-user-select: none;
+        user-select: none;
       }
     </style>
   </head>

@@ -37,6 +37,11 @@ const PANEL_STYLE = [
   'width:min(460px, calc(100vw - 16px))',
   'max-height:min(45vh, 360px)',
   'overflow:auto',
+  // The document baseline makes the app unselectable; this panel is the one
+  // exception, because a failure is only useful once it can be copied into a
+  // bug report (ADR 0026).
+  '-webkit-user-select:text',
+  'user-select:text',
 ].join(';');
 
 const HEADING_STYLE = 'font-weight:600;letter-spacing:0.02em';
