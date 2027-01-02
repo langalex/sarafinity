@@ -95,7 +95,7 @@ export function formatFileError(fileName: string, code: FileErrorCode, detail: s
  * type is a total `Record`, so a new code is a compile error here.
  */
 const MESSAGES: Record<FileErrorCode, string> = {
-  FILE_BAD_MAGIC: '{file} is not a Sarafinity document. Open a .srfn file.',
+  FILE_BAD_MAGIC: '{file} is not an Infina document. Open a .srfn file.',
   UNSUPPORTED_VERSION: '{file} was saved by a newer version of the app. Update the app to open it.',
   FILE_BAD_VERSION: '{file} has an unreadable format version ({detail}).',
   FILE_CORRUPT_INDEX: '{file} appears to be corrupt ({detail}). Try opening the recovery copy.',

@@ -8,10 +8,15 @@
     />
     <!-- iOS opens a Home-Screen launch in standalone mode only when this legacy
          flag (or a manifest with display:standalone) is present. The install
-         hint relies on that mode to know it should not appear again; the full
-         manifest is M5-11. -->
+         hint relies on that mode to know it should not appear again. The
+         manifest below carries the name and the display mode; its icons, the
+         service worker and the update prompt are still M5-11. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <title>Sarafinity</title>
+    <meta name="apple-mobile-web-app-title" content="Infina" />
+    <!-- A relative href keeps the link correct under the `/sarafinity/` project
+         site the Pages deploy serves the app from, and in the dev server. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Infina</title>
     <style>
       /* Pinch-zoom must never crop the fixed-position chrome. `pan-x pan-y`
          keeps single-finger scrolling in the gallery and the landscape tray

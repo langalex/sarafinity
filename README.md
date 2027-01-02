@@ -1,4 +1,4 @@
-# Sarafinity
+# Infina
 
 A local-first infinite-canvas drawing app for iPad. No accounts, no sync — the
 drawings live on the device.
@@ -44,6 +44,11 @@ dismissible hint explains the route: **Share → Add to Home Screen**. Once adde
 the app launches from its own Home Screen icon, and the hint does not appear
 again — the app detects standalone mode rather than relying on a stored flag
 (ADR 0024).
+
+The icon is labelled **Infina**: `public/manifest.webmanifest` carries the name,
+`display: standalone`, and the paper-coloured chrome, and `index.html` links it
+with a relative `href`, so the project-site deploy under `/sarafinity/` finds it. Icons, the service
+worker, and the update prompt are still M5-11 (ADR 0027).
 
 The hint appears only in iOS Safari. Chrome, Firefox, Edge, and in-app browsers
 on iOS cannot add a site to the Home Screen, so they are left alone.

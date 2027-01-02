@@ -60,7 +60,10 @@ so the node suite can cover the UA matrix without a DOM.
   user who dismissed it can install anyway.
 - The copy deliberately promises only that the icon lives with the other apps.
   It does **not** promise offline or a browser-bar-free launch: the manifest and
-  service worker that would make those true are M5-11 and unbuilt.
+  service worker that would make those true are M5-11 and unbuilt. *Amended
+  2027-01-02:* ADR 0027 ships the manifest (name and `display: standalone`), so
+  the browser-bar-free launch is true; offline still is not, and the copy still
+  does not claim it.
 
 ## Alternatives considered
 

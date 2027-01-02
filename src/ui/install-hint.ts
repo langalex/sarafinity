@@ -23,12 +23,12 @@
  * API answers it — but it is confined to one small predicate.
  */
 
-/** The heading, also the note's accessible label. */
-const INSTALL_HINT_TITLE = 'Add Sarafinity to your Home Screen';
+/** The heading, also the note's accessible label. Exported so the copy is asserted. */
+export const INSTALL_HINT_TITLE = 'Add Infina to your Home Screen';
 
-/** The instruction. No offline or full-screen promise: the PWA manifest is M5-11. */
-const INSTALL_HINT_BODY =
-  'Tap the Share button, then choose Add to Home Screen to keep Sarafinity with your other apps.';
+/** The instruction. No offline promise: the service worker that would keep it is M5-11. */
+export const INSTALL_HINT_BODY =
+  'Tap the Share button, then choose Add to Home Screen to keep Infina with your other apps.';
 
 /** The dismiss button's label. */
 const INSTALL_HINT_DISMISS_LABEL = 'Got it';

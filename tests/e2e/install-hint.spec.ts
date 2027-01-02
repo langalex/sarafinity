@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test';
 const IOS_SAFARI_USER_AGENT =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 ' +
   '(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
-const HINT_TITLE = 'Add Sarafinity to your Home Screen';
+const HINT_TITLE = 'Add Infina to your Home Screen';
 
 test.describe('in iOS Safari', () => {
   test.use({ userAgent: IOS_SAFARI_USER_AGENT, viewport: { width: 390, height: 844 } });

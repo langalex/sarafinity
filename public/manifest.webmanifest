@@ -1,0 +1,10 @@
+{
+  "name": "Infina",
+  "short_name": "Infina",
+  "description": "Infinite-canvas drawing app for iPad. Local-first: no accounts, no sync — the drawings stay on the device.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF"
+}

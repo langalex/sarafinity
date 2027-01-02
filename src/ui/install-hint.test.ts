@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { shouldShowInstallHint, type InstallHintEnvironment } from './install-hint.ts';
+import {
+  INSTALL_HINT_BODY,
+  INSTALL_HINT_TITLE,
+  shouldShowInstallHint,
+  type InstallHintEnvironment,
+} from './install-hint.ts';
 
 /**
  * The hint exists to replace a missing install prompt on iPad (plan §11.5), so
@@ -78,5 +83,16 @@ describe('shouldShowInstallHint', () => {
     expect(
       shouldShowInstallHint(environment({ userAgent: ANDROID_CHROME_UA, maxTouchPoints: 5 })),
     ).toBe(false);
+  });
+});
+
+describe('the hint copy', () => {
+  it('names the app in the heading and the instruction', () => {
+    expect(INSTALL_HINT_TITLE).toBe('Add Infina to your Home Screen');
+    expect(INSTALL_HINT_BODY).toContain('Infina');
+  });
+
+  it('promises nothing about offline, which the app cannot do until the service worker is M5-11', () => {
+    expect(INSTALL_HINT_BODY).not.toMatch(/offline|without signal/i);
   });
 });
