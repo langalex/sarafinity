@@ -27,7 +27,7 @@ describe('formatFileError', () => {
     const message = formatFileError('notes.srfn', 'FILE_BAD_MAGIC', 'wrong magic');
     expect(message).toContain('notes.srfn');
     expect(message).toContain('.srfn');
-    expect(message).toMatch(/not a Sarafinity document/i);
+    expect(message).toMatch(/not an Infina document/i);
   });
 
   it('says what to do next for an unsupported future version', () => {

@@ -1,4 +1,4 @@
-# Sarafinity — Implementation Plan
+# Infina — Implementation Plan
 
 **Status:** Draft v0.2  
 **Product:** Web-based infinite-canvas drawing app  

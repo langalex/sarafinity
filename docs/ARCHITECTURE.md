@@ -465,6 +465,16 @@ ctrl/⌘+wheel, and ctrl/⌘+`+`/`-`/`0`; the CSS baseline uses `pan-x pan-y` so
 single-finger scrolling still works. Unmodified `+`/`-`/`0` remain the canvas's
 own zoom. ADR 0023 records the accessibility trade-off.
 
+`index.html` also carries the app's identity: the `<title>` and
+`apple-mobile-web-app-title` (`Infina`) and a relative `./manifest.webmanifest`
+link — relative because `%BASE_URL%` has no trailing slash and would paste the
+base onto the file name. `public/manifest.webmanifest` holds the name, `display: standalone`, and the
+`#FFFFFF` paper chrome; `app-identity.test.ts` reads both files rather than
+mounting the app, because a name that misses one of them only shows up on a
+device. Nothing renames the format or the storage identifiers — `.srfn`, `SRFN`,
+the `sarafinity/` OPFS directory, and `sarafinity-default` keep their old spelling
+(ADR 0027).
+
 The same baseline in `index.html` declares `user-select: none` on `html, body`.
 The chrome mounts beside the shell rather than inside it, so a rule on the canvas
 container never reached the palette, the chip, the bars, or the gallery — and a
